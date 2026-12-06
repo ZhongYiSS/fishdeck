@@ -1,0 +1,36 @@
+{
+  "name": "fishdeck",
+  "version": "0.2.0",
+  "description": "FishDeck — a local, card-based launcher for Windows. One card per script, with toggles, sliders, forms and port probes.",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "author": "ZhongYiSS",
+  "contributors": [
+    "钟汐儿 (AI 协作)"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZhongYiSS/fishdeck.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ZhongYiSS/fishdeck/issues"
+  },
+  "homepage": "https://github.com/ZhongYiSS/fishdeck#readme",
+  "keywords": [
+    "launcher",
+    "dashboard",
+    "cards",
+    "windows",
+    "self-hosted",
+    "local-first"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/editor.test.mjs",
+    "desktop": "cd desktop && npm start"
+  }
+}

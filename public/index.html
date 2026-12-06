@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>卡片台</title>
+<link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="bg-layer"></div>
+  <header class="topbar">
+    <div class="brand">卡片台 <span class="ver">v0.1</span></div>
+    <nav id="tabs" class="tabs"></nav>
+    <div class="tools">
+      <span id="hint" class="hint"></span>
+      <button id="btn-look" class="ghost" title="外观：字号">外观</button>
+      <button id="btn-backup" class="ghost" title="配置备份 / 还原">备份</button>
+      <button id="btn-reload" class="ghost" title="刷新页面（界面改动后点它）">↻</button>
+      <button id="btn-edit" class="ghost">编辑</button>
+    </div>
+  </header>
+
+  <main id="board" class="board"></main>
+
+  <div id="modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="modal-title">编辑</strong>
+        <button id="modal-close" class="ghost">×</button>
+      </div>
+      <textarea id="modal-text" spellcheck="false"></textarea>
+      <div class="modal-foot">
+        <span id="modal-msg" class="hint"></span>
+        <button id="modal-cancel" class="ghost">取消</button>
+        <button id="modal-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="files-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="files-title">卡片文件</strong>
+        <button id="files-close" class="ghost">×</button>
+      </div>
+      <div class="files-body">
+        <div class="files-side">
+          <button id="files-new" class="ghost">＋ 新文件</button>
+          <div id="files-items" class="files-items"></div>
+        </div>
+        <textarea id="files-text" spellcheck="false" placeholder="选一个文件，或者新建一个"></textarea>
+      </div>
+      <div class="modal-foot">
+        <span id="files-msg" class="hint"></span>
+        <button id="files-cancel" class="ghost">关闭</button>
+        <button id="files-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="backup-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="backup-title">配置备份</strong>
+        <button id="backup-close" class="ghost">×</button>
+      </div>
+      <div class="files-body">
+        <div id="backup-items" class="files-items" style="width:100%"></div>
+      </div>
+      <div class="modal-foot">
+        <span id="backup-msg" class="hint">点一条就按它还原；还原前会先存一份当前配置。</span>
+        <button id="backup-export" class="ghost">导出配置</button>
+        <button id="backup-import" class="ghost">导入配置</button>
+        <button id="backup-cancel" class="ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="result-modal" class="modal hidden">
+    <div class="modal-box wide">
+      <div class="modal-head">
+        <strong id="result-title">执行结果</strong>
+        <button id="result-close" class="ghost">×</button>
+      </div>
+      <pre id="result-text" class="result-pre"></pre>
+      <div class="modal-foot">
+        <span class="hint"></span>
+        <button id="result-hist" class="ghost">执行历史</button>
+        <button id="result-ok" class="ghost">知道了</button>
+      </div>
+    </div>
+  </div>
+  <div id="history-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="history-title">执行历史</strong>
+        <button id="history-close" class="ghost">×</button>
+      </div>
+      <div class="files-body">
+        <div id="history-items" class="files-items" style="width:100%"></div>
+      </div>
+      <div class="modal-foot">
+        <span id="history-msg" class="hint">只列这张卡最近 20 次执行。</span>
+        <button id="history-clear" class="ghost">清除失败标记</button>
+        <button id="history-ok" class="ghost">关闭</button>
+      </div>
+    </div>
+  </div>
+  <input id="import-file" type="file" accept="application/json,.json" hidden />
+
+  <div id="form-modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <strong id="form-title">编辑控件</strong>
+        <button id="form-close" class="ghost">×</button>
+      </div>
+      <div id="form-body" class="form-scroll"></div>
+      <div class="modal-foot">
+        <span id="form-msg" class="hint"></span>
+        <button id="form-del" class="ghost danger">删掉这个控件</button>
+        <button id="form-cancel" class="ghost">取消</button>
+        <button id="form-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

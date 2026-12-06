@@ -1,0 +1,21 @@
+{
+  "name": "fishdeck-desktop",
+  "productName": "FishDeck",
+  "version": "0.2.0",
+  "private": true,
+  "description": "FishDeck desktop shell: tray icon, window, auto-start local server",
+  "main": "main.js",
+  "license": "MIT",
+  "author": "ZhongYiSS",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ZhongYiSS/fishdeck.git",
+    "directory": "desktop"
+  },
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "43.3.0"
+  }
+}

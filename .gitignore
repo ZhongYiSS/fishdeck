@@ -1,0 +1,18 @@
+# 依赖与构建产物
+node_modules/
+dist/
+release/
+
+# 运行时数据（卡片配置、日志、备份、图标缓存、背景图）
+data/
+logs/
+
+# 桌面壳打包时复制进去的副本
+desktop/app/
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/

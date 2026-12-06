@@ -1,0 +1,12 @@
+// 干什么：给渲染进程开一个最小的桥，只暴露「从拖进来的 File 拿到真实磁盘路径」。
+// 什么时候用：desktop/main.js 的 webPreferences.preload 指向本文件，Electron 启动时自动加载。
+// 什么时候别用：别在这里加 node 能力（fs/net）；渲染进程只该拿到路径字符串。
+// 常见坑：Electron 32 起 File.path 被移除，必须用 webUtils.getPathForFile；contextIsolation 开着时
+//           只能通过 contextBridge 暴露，别直接把 webUtils 挂到 window 上。
+const { contextBridge, webUtils } = require('electron');
+
+contextBridge.exposeInMainWorld('fishdeck', {
+  pathForFile(file) {
+    try { return webUtils.getPathForFile(file) || ''; } catch { return ''; }
+  },
+});

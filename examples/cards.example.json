@@ -1,0 +1,178 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "main",
+      "title": "示例"
+    },
+    {
+      "id": "tools",
+      "title": "工具"
+    }
+  ],
+  "cards": [
+    {
+      "id": "ex-status",
+      "page": "main",
+      "title": "状态灯",
+      "gx": 0,
+      "gy": 0,
+      "gw": 4,
+      "gh": 3,
+      "widgets": [
+        {
+          "type": "status",
+          "label": "FishDeck 7788",
+          "probe": {
+            "kind": "port",
+            "port": 7788
+          },
+          "interval": 5
+        }
+      ]
+    },
+    {
+      "id": "ex-run",
+      "page": "main",
+      "title": "跑一次脚本",
+      "gx": 4,
+      "gy": 0,
+      "gw": 4,
+      "gh": 3,
+      "widgets": [
+        {
+          "type": "button",
+          "label": "打招呼",
+          "span": "full",
+          "run": {
+            "kind": "ps",
+            "script": "scripts/example-status.ps1",
+            "args": [
+              "-Action",
+              "hello"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ex-form",
+      "page": "main",
+      "title": "带参数的脚本",
+      "gx": 8,
+      "gy": 0,
+      "gw": 8,
+      "gh": 3,
+      "widgets": [
+        {
+          "type": "form",
+          "submitLabel": "执行",
+          "fields": [
+            {
+              "name": "who",
+              "label": "对象",
+              "default": "world"
+            },
+            {
+              "name": "times",
+              "label": "次数",
+              "default": "2"
+            }
+          ],
+          "run": {
+            "kind": "ps",
+            "script": "scripts/example-status.ps1",
+            "args": [
+              "-Action",
+              "greet",
+              "-Name",
+              "{{who}}",
+              "-Times",
+              "{{times}}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "ex-open",
+      "page": "main",
+      "title": "打开东西",
+      "gx": 0,
+      "gy": 3,
+      "gw": 5,
+      "gh": 3,
+      "widgets": [
+        {
+          "type": "button",
+          "label": "记事本",
+          "span": "full",
+          "run": {
+            "kind": "open",
+            "target": "notepad.exe"
+          }
+        },
+        {
+          "type": "button",
+          "label": "打开本机面板",
+          "span": "full",
+          "run": {
+            "kind": "open",
+            "target": "http://127.0.0.1:7788"
+          }
+        }
+      ],
+      "layout": "col"
+    },
+    {
+      "id": "ex-log",
+      "page": "main",
+      "title": "最近动作",
+      "gx": 5,
+      "gy": 3,
+      "gw": 8,
+      "gh": 3,
+      "widgets": [
+        {
+          "type": "log",
+          "lines": 8,
+          "interval": 8
+        }
+      ]
+    },
+    {
+      "id": "ex-docs",
+      "page": "tools",
+      "title": "常用",
+      "gx": 0,
+      "gy": 0,
+      "gw": 4,
+      "gh": 3,
+      "widgets": [
+        {
+          "type": "buttons",
+          "items": [
+            {
+              "label": "系统信息",
+              "run": {
+                "kind": "cmd",
+                "line": "systeminfo | more"
+              }
+            },
+            {
+              "label": "磁盘占用",
+              "run": {
+                "kind": "ps",
+                "script": "scripts/example-status.ps1",
+                "args": [
+                  "-Action",
+                  "disk"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
