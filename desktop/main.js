@@ -1,17 +1,17 @@
-// main.js —— FishDeck 桌面壳（托盘 + 窗口 + 自动拉起本地服务）
+// main.js —— 卡片台桌面壳（托盘 + 窗口 + 自动拉起本地服务）
 // 干什么：双击就有一个常驻窗口；关窗只收进托盘；服务没起就自己起。
 // 什么时候用：日常使用（替代「开浏览器输 127.0.0.1:7788」）。
 // 什么时候别用：调试前端时用 node server.mjs + 浏览器更方便。
 // 常见坑：packaged 版没有独立 node，跑服务要用 ELECTRON_RUN_AS_NODE=1 复用 electron 本体；
 //         服务已在跑时不要重复起（先探 7788）；退出时要顺手把子进程收掉。
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, ipcMain } = require('electron');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
 
 const URL = 'http://127.0.0.1:7788/';
 const PORT = 7788;
-const DECK_DIR = process.env.FISHDECK_DIR || path.join(__dirname, '..');
+const DECK_DIR = process.env.FISHDECK_DIR || 'D:\\AI\\小管家\\卡片台';
 
 // 显卡兼容兜底：设 FISHDECK_NO_GPU=1 就关硬件加速（渲染进程反复崩时用）
 if (process.env.FISHDECK_NO_GPU === '1') app.disableHardwareAcceleration();
@@ -32,7 +32,7 @@ function ping() {
   });
 }
 
-const SERVER_VERSION = '2026-12-06a';
+const SERVER_VERSION = '2026-12-06b';
 
 // 问一下服务端版本：老进程（改代码前起的）没有 /api/version，或者版本对不上，就该换掉它
 function serverVersion() {
@@ -225,6 +225,15 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { showWin(); });
   app.whenReady().then(async () => {
+    ipcMain.handle('fishdeck:pick', async (_e, opts = {}) => {
+      const folder = Boolean(opts && opts.folder);
+      const multi = Boolean(opts && opts.multi);
+      const props = folder ? ['openDirectory'] : ['openFile'];
+      if (!folder && multi) props.push('multiSelections');
+      const r = await dialog.showOpenDialog({ properties: props });
+      if (r.canceled) return [];
+      return r.filePaths || [];
+    });
     const ok = await ensureServer();
     if (!ok) dialog.showErrorBox('服务没起来', '7788 没有响应，检查 server.mjs 是否报错。');
     buildTray();

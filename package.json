@@ -1,6 +1,6 @@
 {
   "name": "fishdeck",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "FishDeck — a local, card-based launcher for Windows. One card per script, with toggles, sliders, forms and port probes.",
   "type": "module",
   "private": false,

@@ -89,6 +89,11 @@ const SCHEMA = {
     { path: 'lines', label: '显示几行', type: 'number' },
     { path: 'interval', label: '刷新秒', type: 'number' },
   ],
+  ports: [
+    { path: 'label', label: '名字', type: 'text' },
+    { path: 'portsText', label: '端口', type: 'textarea', hint: '逗号或空格分开，例如 8188, 9880, 13001' },
+    { path: 'interval', label: '刷新秒', type: 'number', hint: '默认 5 秒' },
+  ],
   divider: [{ path: 'label', label: '小标题', type: 'text' }],
 };
 
@@ -99,6 +104,9 @@ function toText(widget, path) {
   }
   if (path === 'fieldsText') {
     return (widget.fields || []).map((f) => `${f.name}=${f.label ?? f.name}=${f.default ?? ''}`).join('\n');
+  }
+  if (path === 'portsText') {
+    return (widget.ports || []).join(', ');
   }
   const v = getPath(widget, path);
   if (Array.isArray(v)) return v.join(' ');
@@ -119,6 +127,10 @@ function fromText(text, path, widget) {
       const [name, label, def] = l.split('=');
       return { name: (name || '').trim(), label: (label || name || '').trim(), default: (def ?? '').trim() };
     });
+    return;
+  }
+  if (path === 'portsText') {
+    widget.ports = String(text || '').split(/[,\s]+/).map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0);
     return;
   }
   setPath(widget, path, text);
@@ -221,6 +233,88 @@ export function buildWidgetForm(widget, { runKinds = RUN_KINDS } = {}) {
     if (f.hint) row.appendChild(el('span', 'hint', f.hint));
     form.appendChild(row);
   }
+
+
+/** 按钮组：一个按钮一行，逐项改名字/类型/目标，不用碰 JSON */
+function buildItemsEditor(w) {
+  const box = el('div', 'items');
+  const items = Array.isArray(w.items) ? w.items : (w.items = []);
+  const targetOf = (it) => {
+    const r = it.run || {};
+    if (r.kind === 'http') return r.url || '';
+    if (r.kind === 'cmd') return r.line || '';
+    return r.script || r.cmd || r.target || '';
+  };
+  const redraw = () => {
+    box.textContent = '';
+    items.forEach((it, i) => {
+      const row = el('div', 'itemrow');
+      const name = el('input', '');
+      name.type = 'text';
+      name.placeholder = '按钮文字';
+      name.value = it.label || '';
+      name.oninput = () => { it.label = name.value; };
+
+      const kind = el('select');
+      for (const [k, label] of RUN_KINDS) {
+        const o = el('option', '', label);
+        o.value = k;
+        kind.appendChild(o);
+      }
+      kind.value = (it.run && it.run.kind) || 'cmd';
+
+      const tgt = el('input', '');
+      tgt.type = 'text';
+      tgt.placeholder = '脚本路径 / 命令 / 网址';
+      tgt.value = targetOf(it);
+      const apply = () => {
+        const k = kind.value;
+        it.run = it.run || {};
+        it.run.kind = k;
+        const v = tgt.value.trim();
+        if (k === 'http') { it.run.url = v; delete it.run.script; delete it.run.cmd; delete it.run.target; }
+        else if (k === 'cmd') { it.run.line = v; delete it.run.script; delete it.run.cmd; delete it.run.target; }
+        else { it.run.script = v; if (k === 'exe') { it.run.cmd = v; } delete it.run.line; }
+      };
+      tgt.oninput = apply;
+      kind.onchange = () => { if (it.run) delete it.run.script, delete it.run.cmd, delete it.run.target, delete it.run.line, delete it.run.url; apply(); };
+
+      row.appendChild(name);
+      row.appendChild(kind);
+      row.appendChild(tgt);
+
+      if (window.fishdeck && window.fishdeck.pickFile) {
+        const browse = el('button', 'ghost', '…');
+        browse.title = '选文件';
+        browse.onclick = async () => {
+          const picked = await window.fishdeck.pickFile({});
+          const first = Array.isArray(picked) ? picked[0] : picked;
+          if (!first) return;
+          tgt.value = first;
+          apply();
+        };
+        row.appendChild(browse);
+      }
+
+      const up = el('button', 'ghost', '↑');
+      up.title = '上移';
+      up.onclick = () => { if (i > 0) { items.splice(i - 1, 0, items.splice(i, 1)[0]); redraw(); } };
+      const del = el('button', 'ghost', '✕');
+      del.title = '删掉这个按钮';
+      del.onclick = () => { items.splice(i, 1); redraw(); };
+      row.appendChild(up);
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+    const add = el('button', 'ghost', '＋ 加一个按钮');
+    add.onclick = () => { items.push({ label: '按钮', run: { kind: 'cmd', line: 'echo hi' } }); redraw(); };
+    box.appendChild(add);
+  };
+  redraw();
+  return box;
+}
+
+  if (w.type === 'buttons') form.appendChild(buildItemsEditor(w));
 
   // 通用字段：所有控件都能设「占几格」和「结果在哪显示」
   const common = [

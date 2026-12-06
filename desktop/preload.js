@@ -3,10 +3,19 @@
 // 什么时候别用：别在这里加 node 能力（fs/net）；渲染进程只该拿到路径字符串。
 // 常见坑：Electron 32 起 File.path 被移除，必须用 webUtils.getPathForFile；contextIsolation 开着时
 //           只能通过 contextBridge 暴露，别直接把 webUtils 挂到 window 上。
-const { contextBridge, webUtils } = require('electron');
+const { contextBridge, webUtils, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('fishdeck', {
   pathForFile(file) {
     try { return webUtils.getPathForFile(file) || ''; } catch { return ''; }
+  },
+  // 让界面能弹系统的「选文件 / 选文件夹」窗口；浏览器模式下这个函数不存在
+  async pickFile(opts = {}) {
+    try {
+      const picked = await ipcRenderer.invoke('fishdeck:pick', opts || {});
+      return Array.isArray(picked) ? picked : [];
+    } catch {
+      return [];
+    }
   },
 });

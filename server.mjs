@@ -542,7 +542,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/version' && req.method === 'GET') {
-      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-06a' });
+      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-06b' });
     }
 
     if (url.pathname === '/api/icon' && req.method === 'GET') {
@@ -708,6 +708,21 @@ const server = http.createServer(async (req, res) => {
       }
       throw new Error(`不认识的 binding.kind：${kind}`);
     }
+
+
+    if (url.pathname === '/api/stat' && req.method === 'POST') {
+      try {
+        const body = JSON.parse(await readBody(req));
+        const raw = String(body.path || '').trim();
+        if (!raw) throw bad(400, '缺少 path');
+        const target = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(ROOT, raw);
+        const st = await fsp.stat(target).catch(() => null);
+        return sendJson(res, 200, st ? { ok: true, path: target, exists: true, isDir: st.isDirectory(), size: st.size } : { ok: true, path: target, exists: false });
+      } catch (e) {
+        throw bad(e.status || 500, e.message || 'stat 失败');
+      }
+    }
+
 
     if (url.pathname === '/api/reveal' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));

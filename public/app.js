@@ -133,6 +133,213 @@ function askText(title, value = '', opts = {}) {
   });
 }
 
+
+/* 通用表单弹窗：一次问好几项（快捷方式 / 命令 / 脚本卡都用它） */
+function askFields(title, fields) {
+  return new Promise((resolve) => {
+    const wrap = el('div', 'askwrap');
+    const box = el('div', 'askbox');
+    box.appendChild(el('div', 'asktitle', title || ''));
+    const inputs = {};
+    for (const f of fields) {
+      const row = el('div', 'askfield');
+      row.appendChild(el('label', '', f.label || f.name));
+      let input;
+      if (f.type === 'select') {
+        input = el('select');
+        for (const [v, label] of f.options) {
+          const o = el('option', '', label);
+          o.value = v;
+          input.appendChild(o);
+        }
+        input.value = f.value != null ? f.value : (f.options[0] || [''])[0];
+      } else if (f.type === 'radio') {
+        input = el('div', 'askradio');
+        const opts = f.options || [];
+        opts.forEach(([v, label], idx) => {
+          const lab = el('label', 'radioitem');
+          const inp = el('input');
+          inp.type = 'radio';
+          inp.name = `ask_${f.name}`;
+          inp.value = v;
+          if ((f.value != null ? f.value : opts[0][0]) === v) inp.checked = true;
+          lab.append(inp, el('span', '', label));
+          input.appendChild(lab);
+        });
+        input._get = () => { const hit = input.querySelector('input:checked'); return hit ? hit.value : (opts[0] ? opts[0][0] : ''); };
+      } else if (f.type === 'textarea') {
+        input = el('textarea');
+        input.rows = f.rows || 4;
+        input.value = f.value || '';
+      } else {
+        input = el('input');
+        input.type = 'text';
+        input.value = f.value || '';
+      }
+      row.appendChild(input);
+      if (f.browse && window.fishdeck && window.fishdeck.pickFile) {
+        const b = el('button', 'ghost', '浏览…');
+        b.onclick = async () => {
+          const picked = await window.fishdeck.pickFile({ folder: f.browse === 'folder', multi: f.browse === 'multi' });
+          const list = Array.isArray(picked) ? picked : (picked ? [picked] : []);
+          if (!list.length) return;
+          if (f.browse === 'multi') {
+            const cur = input.value.trim();
+            input.value = (cur ? cur + '\n' : '') + list.join('\n');
+          } else {
+            input.value = list[0];
+          }
+        };
+        row.appendChild(b);
+      }
+      if (f.hint) row.appendChild(el('div', 'hint', f.hint));
+      box.appendChild(row);
+      inputs[f.name] = input;
+    }
+    const row = el('div', 'askrow');
+    const ok = el('button', 'ghost', '确定');
+    const cancel = el('button', 'ghost', '取消');
+    row.append(ok, cancel);
+    box.appendChild(row);
+    wrap.appendChild(box);
+    document.body.appendChild(wrap);
+    const done = (v) => {
+      wrap.remove();
+      document.removeEventListener('keydown', onKey, true);
+      resolve(v);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.stopPropagation(); done(null); }
+    };
+    ok.onclick = () => {
+      const out = {};
+      for (const [name, input] of Object.entries(inputs)) out[name] = input._get ? input._get() : input.value;
+      done(out);
+    };
+    cancel.onclick = () => done(null);
+    wrap.onclick = (e) => { if (e.target === wrap) done(null); };
+    document.addEventListener('keydown', onKey, true);
+    setTimeout(() => { const first = Object.values(inputs)[0]; if (first) first.focus(); }, 0);
+  });
+}
+
+/* 从路径/网址猜一个卡片名 */
+function titleFromTarget(t) {
+  const s = String(t || '').trim().replace(/^"(.*)"$/, '$1');
+  if (!s) return '新卡片';
+  if (/^https?:\/\//i.test(s)) {
+    try { return new URL(s).host; } catch { return s.replace(/^https?:\/\//, '').slice(0, 24); }
+  }
+  const base = s.split(/[\\/]/).filter(Boolean).pop() || s;
+  return base.replace(/\.[^.\\/]+$/, '') || base;
+}
+
+/* 由目标推一个动作：网址/lnk/exe/文件夹→打开，ps1→PowerShell，py→Python，bat→命令行 */
+const SCRIPT_EXT = {
+  ps1: 'ps', psm1: 'ps',
+  py: 'py', pyw: 'py',
+  bat: 'cmd', cmd: 'cmd',
+  vbs: 'vbs', vbe: 'vbs',
+  sh: 'cmd',
+};
+
+function openSpecFor(t, args) {
+  const target = String(t || '').trim().replace(/^"(.*)"$/, '$1');
+  const ext = (target.split('.').pop() || '').toLowerCase();
+  const argList = String(args || '').trim().match(/"[^"]*"|\S+/g) || [];
+  const withArgs = (spec) => (argList.length ? { ...spec, args: argList.map((s) => s.replace(/^"|"$/g, '')) } : spec);
+  if (/^https?:\/\//i.test(target)) return { kind: 'open', target };
+  if (ext === 'ps1' || ext === 'psm1') return withArgs({ kind: 'ps', script: target, show: true });
+  if (ext === 'py' || ext === 'pyw') return withArgs({ kind: 'py', script: target, show: true });
+  if (ext === 'bat' || ext === 'cmd') return withArgs({ kind: 'cmd', line: argList.length ? `"${target}" ${argList.join(' ')}` : `"${target}"` });
+  if (ext === 'vbs' || ext === 'vbe') return withArgs({ kind: 'exe', cmd: 'wscript.exe', args: [target] });
+  if (ext === 'jar') return withArgs({ kind: 'exe', cmd: 'javaw.exe', args: ['-jar', target] });
+  // exe / lnk / zip / 7z / rar / pdf / 图片 / 文件夹 / 其它：交给系统默认程序
+  return { kind: 'open', target };
+}
+
+async function placeNewCard(title, size, widgets) {
+  const card = { id: `c${Date.now()}${Math.floor(Math.random() * 997)}`, page: pageId, title, size, widgets };
+  const { gw, gh } = spanOf(card);
+  const spot = findFreeSpot(pageId, gw, gh, 0, 0);
+  card.gx = spot.gx;
+  card.gy = spot.gy;
+  cfg.cards.push(card);
+  await save();
+  renderBoard();
+  return card;
+}
+
+/* 一条目标先验存在性：网址和相对路径跳过，绝对路径问一下服务端 */
+async function checkTargets(targets) {
+  const checkable = targets.filter((t) => !/^https?:\/\//i.test(t) && (/^[a-zA-Z]:[\\/]/.test(t) || t.startsWith('\\\\')));
+  const missing = [];
+  for (const t of checkable) {
+    try {
+      const r = await api.send('/api/stat', 'POST', { path: t });
+      if (!r.exists) missing.push(t);
+    } catch {
+      /* 校验失败就放行，别拦着用户 */
+    }
+  }
+  return missing;
+}
+
+async function addShortcutCard() {
+  const v = await askFields('加快捷方式卡（一行一个路径或网址）', [
+    { name: 'targets', label: '目标', type: 'textarea', rows: 5, browse: 'multi', hint: '网址直接写 https://…；也能点「浏览…」一次选多个文件，或直接把文件/文件夹拖进页面' },
+    { name: 'mode', label: '多个怎么放', type: 'radio', value: 'merge', options: [['merge', '合并：合成一张卡，一个按钮一行'], ['split', '分开：每项单独一张卡']] },
+  ]);
+  if (!v) return;
+  const targets = String(v.targets || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  if (!targets.length) return toast('没填目标');
+  const missing = await checkTargets(targets);
+  if (missing.length) {
+    toast(`跳过 ${missing.length} 个不存在的路径：${missing.map((x) => x.split(/[\\/]/).pop()).join('、')}`, 4200);
+    for (let i = targets.length - 1; i >= 0; i -= 1) if (missing.includes(targets[i])) targets.splice(i, 1);
+    if (!targets.length) return;
+  }
+  if (v.mode === 'split') {
+    for (const t of targets) {
+      await placeNewCard(titleFromTarget(t), 's', [{ type: 'button', label: '打开', run: openSpecFor(t), span: 'full' }]);
+    }
+  } else {
+    const widgets = targets.map((t) => ({ type: 'button', label: titleFromTarget(t), run: openSpecFor(t), span: 'full' }));
+    const size = targets.length <= 2 ? 's' : (targets.length <= 4 ? 'm' : 'l');
+    await placeNewCard(targets.length === 1 ? titleFromTarget(targets[0]) : '快捷方式', size, widgets);
+  }
+  toast(`放了 ${targets.length} 个快捷方式`);
+}
+
+async function addCommandCard() {
+  const v = await askFields('加命令行卡（只填一行命令）', [
+    { name: 'title', label: '卡片名字', type: 'text', value: '命令' },
+    { name: 'line', label: '命令', type: 'text', value: 'ipconfig', hint: '就是 cmd 里敲的那行，例如 ping 127.0.0.1 -n 4' },
+  ]);
+  if (!v) return;
+  const line = String(v.line || '').trim();
+  if (!line) return toast('没填命令');
+  await placeNewCard(String(v.title || '命令'), 's', [{ type: 'button', label: '执行', run: { kind: 'cmd', line }, span: 'full' }]);
+  toast('命令卡加好了');
+}
+
+async function addScriptCard() {
+  const v = await askFields('加脚本文件卡（选个文件就行）', [
+    { name: 'title', label: '卡片名字', type: 'text', value: '脚本' },
+    { name: 'file', label: '脚本文件', type: 'text', value: '', browse: 'file', hint: '支持 .ps1 / .py / .bat / .vbs / .exe / .jar / .zip…；如果是 .lnk 或文件夹也算' },
+    { name: 'args', label: '参数（可空）', type: 'text', value: '', hint: '空格分开；要带空格就用引号括起来，例如 -Action status' },
+  ]);
+  if (!v) return;
+  const file = String(v.file || '').trim();
+  if (!file) return toast('没选文件');
+  const missing = await checkTargets([file]);
+  if (missing.length) return toast('文件不存在：' + file, 3600);
+  const spec = openSpecFor(file, v.args);
+  const label = spec.kind === 'cmd' ? '运行' : '执行';
+  await placeNewCard(String(v.title || titleFromTarget(file)), 's', [{ type: 'button', label, run: spec, span: 'full' }]);
+  toast('脚本卡加好了');
+}
+
 /* ---------------- 顶栏 ---------------- */
 
 function renderTabs() {
@@ -899,6 +1106,7 @@ function makeTemplate(kind) {
       run: { kind: 'cmd', line: 'echo {{f1}}' },
     }];
   }
+  if (kind === 'ports') return [{ type: 'ports', label: '端口', ports: [8080], interval: 5 }];
   if (kind === 'log') return [{ type: 'log', lines: 6, interval: 8 }];
   return [];
 }
@@ -906,6 +1114,7 @@ function makeTemplate(kind) {
 const TEMPLATES = [
   ['blank', '空白卡（自己加控件）'],
   ['status', '状态灯卡（盯一个端口）'],
+  ['ports', '端口一览卡（一次看几个端口）'],
   ['toggle', '开关卡（起停脚本 + 端口联动）'],
   ['slider', '单取值卡（滑杆 + 写入文件）'],
   ['form', '表单卡（几个输入框 → 跑脚本）'],
@@ -944,6 +1153,10 @@ async function addCardMenu(e) {
   }));
 
   openMenu(e, [
+    { label: '快捷方式卡…（只填地址）', run: () => addShortcutCard() },
+    { label: '命令行卡…（只填命令）', run: () => addCommandCard() },
+    { label: '脚本文件卡…（选个文件）', run: () => addScriptCard() },
+    { sep: true },
     { label: '空白卡片', run: async () => {
       const title = await askText('卡片名字', '新卡片');
       if (!title) return;
@@ -1472,6 +1685,7 @@ function renderCard(card, idx) {
 function renderWidget(card, w) {
   switch (w.type) {
     case 'status': return statusWidget(card, w);
+    case 'ports': return portsWidget(card, w);
     case 'toggle': return toggleWidget(card, w);
     case 'button': return buttonWidget(card, w);
     case 'buttons': {
@@ -1600,6 +1814,39 @@ function statusWidget(card, w) {
   tick();
   pollers.set(key, setInterval(tick, Math.max(2000, Number(w.interval || 5) * 1000)));
   return row;
+}
+
+
+/* 端口一览：一次探好几个端口（/api/probe 的批量分支） */
+function portsWidget(card, w) {
+  const wrap = el('div', 'ports');
+  const ports = (w.ports || []).map((x) => Number(x)).filter((x) => Number.isFinite(x) && x > 0);
+  const rows = ports.map((port) => {
+    const row = el('div', 'portrow');
+    const dot = el('span', 'dot');
+    const name = el('span', 'plabel', `:${port}`);
+    const val = el('span', 'val', '…');
+    row.append(dot, name, val);
+    wrap.appendChild(row);
+    return { port, dot, val };
+  });
+  if (!ports.length) wrap.appendChild(el('div', 'hint', '还没填端口'));
+  const tick = async () => {
+    if (!ports.length) return;
+    try {
+      const r = await api.get(`/api/probe?kind=port&ports=${ports.join(',')}`);
+      for (const it of rows) {
+        const info = (r.results || {})[String(it.port)] || {};
+        it.dot.className = `dot ${info.up ? 'up' : 'down'}`;
+        it.val.textContent = info.up ? (info.pid ? `在线 PID ${info.pid}` : '在线') : '离线';
+      }
+    } catch {
+      for (const it of rows) { it.dot.className = 'dot bad'; it.val.textContent = '探测失败'; }
+    }
+  };
+  tick();
+  pollers.set(`${card.id}:ports`, setInterval(tick, Math.max(2000, Number(w.interval || 5) * 1000)));
+  return wrap;
 }
 
 function probeQuery(p) {

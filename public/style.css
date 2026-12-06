@@ -680,3 +680,29 @@ body.grid-guide #board {
 /* 定了时的卡片：左边一道细高亮条 */
 .card.scheduled { box-shadow: inset 3px 0 0 0 color-mix(in srgb, var(--accent) 50%, transparent); }
 .card.scheduled.locked { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+
+/* ---------- 端口一览 / 按钮组逐项编辑 / 表单弹窗（2026-12-06） ---------- */
+.ports { display: flex; flex-direction: column; gap: 3px; width: 100%; min-width: 0; }
+.portrow { display: flex; align-items: center; gap: 8px; font-size: calc(12px * var(--fs-scale, 1)); min-width: 0; }
+.portrow .plabel { color: var(--muted); font-variant-numeric: tabular-nums; }
+.portrow .val { margin-left: auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.askfield { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.askfield label { font-size: calc(12px * var(--fs-scale, 1)); color: var(--muted); }
+.askfield input, .askfield select, .askfield textarea {
+  background: var(--input); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 7px 9px; font: inherit; font-size: calc(13px * var(--fs-scale, 1));
+}
+.askfield .hint { font-size: calc(11px * var(--fs-scale, 1)); color: var(--muted); }
+.items { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px; }
+.itemrow { display: flex; gap: 6px; align-items: center; }
+.itemrow input, .itemrow select {
+  background: var(--input); color: var(--text); border: 1px solid var(--line);
+  border-radius: 7px; padding: 5px 7px; font: inherit; font-size: calc(12px * var(--fs-scale, 1)); min-width: 0;
+}
+.itemrow input:nth-of-type(1) { flex: 0 1 30%; }
+.itemrow select { flex: 0 1 26%; }
+.itemrow input:nth-of-type(2) { flex: 1 1 auto; }
+
+.askradio { display: flex; flex-direction: column; gap: 6px; }
+.askradio .radioitem { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--fs-scale, 1)); color: var(--text); }
+.askradio .radioitem input { accent-color: var(--accent); }
