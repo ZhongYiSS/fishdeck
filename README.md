@@ -159,6 +159,23 @@ test/             单元测试
 - 单用户、无鉴权，见上面的安全一节；
 - 快捷方式图标靠 `System.Drawing` 提，Linux/macOS 上没有等价实现。
 
+## 桌面版（Windows 便携包）
+
+不想装 Node？到 [Releases](https://github.com/ZhongYiSS/fishdeck/releases) 下 `fishdeck-<版本>-portable-win64.zip`，解压任意目录，双击 `卡片台.exe` 即可——运行时、界面、示例脚本都在包里，卡片与日志写在包内 `app\data\`，整个文件夹搬走数据跟着走。
+
+包内结构：
+
+```
+卡片台.exe                桌面壳（Electron 运行时，不用另装 Node）
+resources\app\            壳代码（main.js 决定去哪找 app\ 目录）
+app\server.mjs            本地服务（零第三方依赖）
+app\public\               界面
+app\scripts\              示例动作脚本
+app\data\                 卡片 / 日志 / 备份 / 壁纸
+```
+
+壳按 **exe 所在目录**找 `app\`，所以解压到哪都能跑；想指到别处可以设环境变量 `FISHDECK_DIR`。
+
 ## 许可
 
 [MIT](LICENSE) © 2026 ZhongYiSS
