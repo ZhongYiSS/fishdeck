@@ -93,7 +93,7 @@ function expandTemplate(value, ctx) {
 function openTarget(target) {
   if (!target) throw new Error('没填目标');
   const t0 = Date.now();
-  // 允许手写引号：'"C:\\Tools\\x.exe"' 和 C:\\Tools\\x.exe 都认
+  // 允许手写引号：'"C:\Tools\x.exe"' 和 C:\Tools\x.exe 都认
   const s = String(target).trim().replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').trim();
   if (!s) throw new Error('没填目标');
   const isUrl = /^(https?|file):\/\//i.test(s);
@@ -130,6 +130,63 @@ async function ensureIconPng(target) {
     c.on('error', () => { clearTimeout(t); resolve(); });
   });
   return fs.existsSync(out) ? out : null;
+}
+
+/* ---------- 配置查询与动作解析（给 /api/run 的简写形式用） ---------- */
+function bad(status, msg) {
+  const e = new Error(msg);
+  e.status = status;
+  return e;
+}
+
+async function readCardsCfg() {
+  return JSON.parse(await fsp.readFile(CARDS_FILE, 'utf8'));
+}
+
+// 卡片里所有可执行的动作：控件自己的 run，以及 buttons / shortcuts 里的 items[].run
+function widgetRuns(card) {
+  const out = [];
+  (card.widgets || []).forEach((w, wi) => {
+    if (!w) return;
+    if (w.run) out.push({ label: w.label || w.type || '', run: w.run, where: `widgets[${wi}]` });
+    (w.items || []).forEach((it, ii) => {
+      if (it && it.run) out.push({ label: it.label || '', run: it.run, where: `widgets[${wi}].items[${ii}]` });
+    });
+  });
+  return out;
+}
+
+function pickRun(card, sel = {}) {
+  const runs = widgetRuns(card);
+  if (!runs.length) throw bad(400, `卡片 ${card.id} 里没有可执行的动作`);
+  const names = runs.map((r) => `${r.label || '(无名)'} ${r.where}`).join(' / ');
+  const idx = sel.index ?? sel.widgetIndex;
+  if (idx !== undefined && idx !== null && idx !== '') {
+    const n = Number(idx);
+    if (!Number.isInteger(n) || n < 0 || n >= runs.length) throw bad(400, `index=${idx} 越界；可选 0..${runs.length - 1}：${names}`);
+    return runs[n];
+  }
+  const want = String(sel.label || '').trim();
+  if (want) {
+    const hits = runs.filter((r) => r.label === want);
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) throw bad(400, `label「${want}」重名（${hits.length} 个），请改用 index；可选：${names}`);
+    throw bad(400, `没有 label「${want}」；可选：${names}`);
+  }
+  if (runs.length === 1) return runs[0];
+  throw bad(400, `这张卡有 ${runs.length} 个动作，请给 label 或 index；可选：${names}`);
+}
+
+function previewCommand(spec, ctx) {
+  try {
+    if (spec.kind === 'open') return `open ${expandTemplate(String(spec.target || ''), ctx)}`;
+    if (spec.kind === 'http') return `${String(spec.method || 'GET').toUpperCase()} ${expandTemplate(String(spec.url || ''), ctx)}`;
+    const { exe, args, cwd } = normalizeSpec(spec, ctx);
+    const q = (v) => (/[\s"]/.test(v) ? `"${String(v).replace(/"/g, '\\"')}"` : v);
+    return [exe, ...args].map(q).join(' ') + (cwd ? `   (cwd: ${cwd})` : '');
+  } catch (e) {
+    return `(无法预演：${e.message})`;
+  }
 }
 
 function normalizeSpec(spec, ctx) {
@@ -329,6 +386,127 @@ async function probe(spec) {
   return { up: null, value: `未知探测类型 ${kind}` };
 }
 
+/* ---------------- 备份保留：每天留最新一份 + 最近 12 次操作 ---------------- */
+async function pruneBackups(dir) {
+  const files = (await fsp.readdir(dir).catch(() => []))
+    .filter((f) => /^cards-\d{4}-\d{2}-\d{2}T/.test(f))
+    .sort();
+  if (files.length <= 12) return 0;
+  const keep = new Set(files.slice(-12));
+  const perDay = new Map();
+  for (const f of files) {
+    const day = f.slice(6, 16);           // cards-YYYY-MM-DD
+    const prev = perDay.get(day);
+    if (!prev || f > prev) perDay.set(day, f);
+  }
+  for (const f of perDay.values()) keep.add(f);
+  let removed = 0;
+  for (const f of files) {
+    if (keep.has(f)) continue;
+    await fsp.unlink(path.join(dir, f)).catch(() => {});
+    removed += 1;
+  }
+  if (removed) logLine({ ev: 'backup-prune', removed, left: keep.size });
+  return removed;
+}
+
+/* ---------------- 定时执行（卡片级 schedule） ---------------- */
+const SCHED_FILE = path.join(DATA_DIR, 'schedule.json');
+let schedCache = null;
+
+async function readSchedState() {
+  if (schedCache) return schedCache;
+  try {
+    schedCache = JSON.parse(await fsp.readFile(SCHED_FILE, 'utf8'));
+  } catch {
+    schedCache = {};
+  }
+  return schedCache;
+}
+
+async function saveSchedState(obj) {
+  schedCache = obj;
+  await writeFileAtomic(SCHED_FILE, JSON.stringify(obj, null, 2) + '\n');
+}
+
+function parseSchedule(s) {
+  if (!s || s.enabled !== true) return null;
+  const daily = String(s.daily || '').trim();
+  if (/^\d{1,2}:\d{2}$/.test(daily)) {
+    const [h, m] = daily.split(':').map(Number);
+    if (h < 24 && m < 60) return { kind: 'daily', h, m, text: `每天 ${daily}` };
+  }
+  const every = String(s.every || '').trim();
+  const mm = /^(\d+)\s*(m|min|分钟)?$/i.exec(every);
+  if (mm) return { kind: 'every', ms: Math.max(60, Number(mm[1])) * 60000, text: `每 ${mm[1]} 分钟` };
+  const hh = /^(\d+(?:\.\d+)?)\s*(h|小时)$/i.exec(every);
+  if (hh) return { kind: 'every', ms: Math.max(1, Math.round(Number(hh[1]) * 60)) * 60000, text: `每 ${hh[1]} 小时` };
+  if (/^\d+$/.test(every)) return { kind: 'every', ms: Math.max(60, Number(every)) * 1000, text: `每 ${every} 秒` };
+  return null;
+}
+
+function scheduleDue(sched, lastAt, now) {
+  if (!sched) return false;
+  if (sched.kind === 'every') return !lastAt || now - lastAt >= sched.ms;
+  const d = new Date(now);
+  const todayAt = new Date(d.getFullYear(), d.getMonth(), d.getDate(), sched.h, sched.m).getTime();
+  if (now < todayAt) return false;
+  return !lastAt || lastAt < todayAt;
+}
+
+function nextDueAt(sched, lastAt, now) {
+  if (!sched) return null;
+  if (sched.kind === 'every') return (lastAt || now) + sched.ms;
+  const d = new Date(now);
+  const todayAt = new Date(d.getFullYear(), d.getMonth(), d.getDate(), sched.h, sched.m).getTime();
+  if (now < todayAt && (!lastAt || lastAt < todayAt)) return todayAt;
+  const tomorrow = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, sched.h, sched.m).getTime();
+  return tomorrow;
+}
+
+async function schedTick() {
+  try {
+    const cfg = await readCardsCfg();
+    const state = await readSchedState();
+    const now = Date.now();
+    let changed = false;
+    let ran = 0;
+    for (const card of cfg.cards || []) {
+      const sched = parseSchedule(card.schedule);
+      if (!sched || ran >= 3) continue;
+      const st = state[card.id] || {};
+      if (!scheduleDue(sched, st.lastAt, now)) continue;
+      let picked;
+      try {
+        picked = pickRun(card, { index: card.schedule.index });
+      } catch (e) {
+        logLine({ ev: 'schedule-skip', cardId: card.id, reason: e.message });
+        state[card.id] = { ...st, lastAt: now, ok: false, error: e.message };
+        changed = true;
+        continue;
+      }
+      if (picked.run.danger === true && card.schedule.allowDanger !== true) {
+        logLine({ ev: 'schedule-skip', cardId: card.id, reason: 'danger 动作不允许定时' });
+        state[card.id] = { ...st, lastAt: now, ok: false, error: 'danger 动作不允许定时' };
+        changed = true;
+        continue;
+      }
+      ran += 1;
+      const startedAt = Date.now();
+      const result = await runAction(picked.run, { cardId: card.id, value: '', text: '' }).result;
+      state[card.id] = { lastAt: startedAt, ok: result.ok, exitCode: result.exitCode, ms: result.ms, label: picked.label, at: new Date().toISOString() };
+      changed = true;
+      logLine({
+        ev: 'run', cardId: card.id, label: picked.label, exitCode: result.exitCode, ms: result.ms,
+        timeout: !!result.timeout, scheduled: true, tail: String(result.stdout || result.stderr || '').trim().slice(-300),
+      });
+    }
+    if (changed) await saveSchedState(state);
+  } catch (e) {
+    logLine({ ev: 'schedule-error', message: String(e.message || e) });
+  }
+}
+
 /* ---------------- 卡片文件夹 ---------------- */
 
 function cardDir(cardId) {
@@ -364,7 +542,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/version' && req.method === 'GET') {
-      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-05a' });
+      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-06a' });
     }
 
     if (url.pathname === '/api/icon' && req.method === 'GET') {
@@ -395,10 +573,7 @@ const server = http.createServer(async (req, res) => {
       if (fs.existsSync(CARDS_FILE)) {
         const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
         await fsp.copyFile(CARDS_FILE, path.join(backupDir, `cards-${stamp}.json`)).catch(() => {});
-        const olds = (await fsp.readdir(backupDir)).filter((f) => f.startsWith('cards-') && f.endsWith('.json')).sort();
-        for (const f of olds.slice(0, Math.max(0, olds.length - 30))) {
-          await fsp.unlink(path.join(backupDir, f)).catch(() => {});
-        }
+        await pruneBackups(backupDir);
         await fsp.copyFile(CARDS_FILE, `${CARDS_FILE}.bak`).catch(() => {});
       }
       await writeFileAtomic(CARDS_FILE, JSON.stringify(cfg, null, 2) + '\n');
@@ -476,7 +651,24 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/run' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       const ctx = { ...(body.values || {}), value: body.value ?? body.values?.value ?? '', text: body.text ?? body.values?.text ?? '', cardId: body.cardId ?? '' };
-      const spec = body.run;
+      let spec = body.run;
+      let picked = null;
+      if (!spec) {
+        if (!body.cardId) throw bad(400, '要么给 cardId（服务端自己查卡片配置），要么给完整 run');
+        const cfg = await readCardsCfg();
+        const card = (cfg.cards || []).find((c) => String(c.id) === String(body.cardId));
+        if (!card) throw bad(400, `没有这张卡：${body.cardId}`);
+        picked = pickRun(card, { label: body.label, index: body.index ?? body.widgetIndex });
+        spec = picked.run;
+      }
+      const preview = previewCommand(spec, ctx);
+      if (body.dry === true || body.dryRun === true) {
+        return sendJson(res, 200, { ok: true, dry: true, cardId: body.cardId || null, label: (picked && picked.label) || body.label || '', command: preview });
+      }
+      if (spec.danger === true && body.confirm !== true) {
+        logLine({ ev: 'run-need-confirm', cardId: body.cardId, label: body.label, command: preview });
+        return sendJson(res, 409, { ok: false, error: '这个动作标了 danger，需要带 "confirm": true 才会执行', command: preview });
+      }
       const started = runAction(spec, ctx);
       const timeoutMs = Number(spec?.timeout || 180_000) + 5000;
       const r = await Promise.race([
@@ -517,8 +709,52 @@ const server = http.createServer(async (req, res) => {
       throw new Error(`不认识的 binding.kind：${kind}`);
     }
 
+    if (url.pathname === '/api/reveal' && req.method === 'POST') {
+      const body = JSON.parse(await readBody(req));
+      const raw = String(body.path || '').replace(/^"(.*)"$/, '$1').trim();
+      if (!raw) throw bad(400, '缺少 path');
+      const target = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(ROOT, raw);
+      if (!fs.existsSync(target)) throw bad(404, `路径不存在：${target}`);
+      const stat = fs.statSync(target);
+      const args = stat.isDirectory() ? [target] : [`/select,${target}`];
+      spawn('explorer.exe', args, { detached: true, stdio: 'ignore' }).unref();
+      logLine({ ev: 'reveal', path: target, dir: stat.isDirectory() });
+      return sendJson(res, 200, { ok: true, path: target, dir: stat.isDirectory() });
+    }
+
+    if (url.pathname === '/api/schedule' && req.method === 'GET') {
+      const cfg = await readCardsCfg();
+      const state = await readSchedState();
+      const now = Date.now();
+      const items = (cfg.cards || [])
+        .filter((c) => c.schedule && c.schedule.enabled)
+        .map((c) => {
+          const sched = parseSchedule(c.schedule);
+          const st = state[c.id] || {};
+          return {
+            cardId: c.id, title: c.title || c.id, text: sched ? sched.text : '配置有误',
+            lastAt: st.lastAt || null, lastOk: st.ok ?? null, nextAt: sched ? nextDueAt(sched, st.lastAt, now) : null,
+          };
+        });
+      return sendJson(res, 200, { items, at: now });
+    }
+
     if (url.pathname === '/api/probe' && req.method === 'GET') {
       const kind = url.searchParams.get('kind');
+      const portsRaw = url.searchParams.get('ports');
+      if (kind === 'port' && portsRaw) {
+        const ports = [...new Set(String(portsRaw).split(',').map((x) => Number(String(x).trim())))]
+          .filter((n) => Number.isFinite(n) && n > 0 && n < 65536)
+          .slice(0, 50);
+        if (!ports.length) throw bad(400, 'ports 里没有有效端口（例：?kind=port&ports=7788,9880）');
+        const results = {};
+        await Promise.all(ports.map(async (p) => {
+          const t0 = Date.now();
+          const one = await probe({ kind: 'port', port: p });
+          results[p] = { ...one, ms: Date.now() - t0 };
+        }));
+        return sendJson(res, 200, { kind: 'port', results, at: Date.now() });
+      }
       const spec = { kind };
       if (kind === 'port') spec.port = Number(url.searchParams.get('port'));
       if (kind === 'http') spec.url = url.searchParams.get('url');
@@ -529,7 +765,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/cardlogs' && req.method === 'GET') {
-      const cardId = url.searchParams.get('card') || '';
+      const unknown = [...url.searchParams.keys()].filter((k) => !['card', 'cardId', 'n'].includes(k));
+      if (unknown.length) throw bad(400, `不认识的查询参数：${unknown.join(', ')}（可用 card / cardId / n）`);
+      const cardId = url.searchParams.get('card') ?? url.searchParams.get('cardId') ?? '';
+      if (!cardId) throw bad(400, '缺少卡片 id：?card=<卡片 id>（也接受 ?cardId=）');
       const n = Math.min(Number(url.searchParams.get('n') || 20), 200);
       const files = (await fsp.readdir(LOG_DIR).catch(() => [])).filter((f) => f.endsWith('.log')).sort();
       const hits = [];
@@ -651,7 +890,7 @@ const server = http.createServer(async (req, res) => {
     res.end('not found');
   } catch (e) {
     logLine({ ev: 'error', path: url.pathname, message: String(e.message || e) });
-    sendJson(res, 500, { error: String(e.message || e) });
+    sendJson(res, e.status && e.status >= 400 && e.status < 600 ? e.status : 500, { error: String(e.message || e) });
   }
 });
 
@@ -663,4 +902,8 @@ if (!fs.existsSync(CARDS_FILE)) {
 
 server.listen(PORT, HOST, () => {
   console.log(`[卡片台] http://${HOST}:${PORT}  cards=${CARDS_FILE}`);
+  // 定时器：每 30 秒看一次，有没有到点的卡片动作
+  setTimeout(schedTick, 4000).unref();
+  setInterval(schedTick, 30_000).unref();
+  console.log(`[卡片台] 定时已启动（每 30 秒检查）`);
 });

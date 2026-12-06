@@ -32,7 +32,7 @@ function ping() {
   });
 }
 
-const SERVER_VERSION = '2026-12-05a';
+const SERVER_VERSION = '2026-12-06a';
 
 // 问一下服务端版本：老进程（改代码前起的）没有 /api/version，或者版本对不上，就该换掉它
 function serverVersion() {

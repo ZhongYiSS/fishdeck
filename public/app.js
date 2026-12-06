@@ -15,6 +15,22 @@ import { buildWidgetForm } from './editor.js';
 
 let cfg = { pages: [], cards: [] };
 let pageId = null;
+let filterQ = '';
+
+/* 控件「记得上次填的值」：按 卡片 id + 控件序号 存 localStorage */
+function wkey(card, w) { return `fishdeck.vals.${card.id}.${(card.widgets || []).indexOf(w)}`; }
+function recall(card, w, field) {
+  try { return localStorage.getItem(`${wkey(card, w)}.${field}`); } catch { return null; }
+}
+function remember(card, w, field, v) {
+  try { localStorage.setItem(`${wkey(card, w)}.${field}`, String(v)); } catch { /* 隐私模式就算了 */ }
+}
+function forgetWidgetVals(card, w) {
+  try {
+    const prefix = wkey(card, w);
+    Object.keys(localStorage).filter((k) => k.startsWith(prefix)).forEach((k) => localStorage.removeItem(k));
+  } catch { /* 同上 */ }
+}
 let editing = false;
 const pollers = new Map(); // widgetKey -> timer
 const results = new Map(); // cardId -> {text, ok, at}
@@ -500,6 +516,20 @@ function openLookPanel() {
 
 $('#btn-look').onclick = () => openLookPanel();
 
+(() => {
+  const box = $('#search');
+  if (!box) return;
+  box.addEventListener('input', () => { filterQ = box.value.trim().toLowerCase(); renderBoard(); });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { box.value = ''; filterQ = ''; renderBoard(); box.blur(); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'f') {
+      e.preventDefault(); box.focus(); box.select();
+    }
+  });
+})();
+
 /* ---------------- 配置备份 / 还原 ---------------- */
 
 $('#btn-backup').onclick = openBackups;
@@ -820,8 +850,16 @@ function renderBoard() {
   ensureLayout();
   const { cell } = cellSize();
   board.style.gridAutoRows = `${cell}px`;
-  const list = cardsOfPage();
+  let list = cardsOfPage();
+  if (filterQ) {
+    list = list.filter((card) => {
+      const hay = `${card.title || ''} ${(card.widgets || []).map((w) => `${w.label || ''} ${w.type || ''} ${(w.items || []).map((i) => i.label || '').join(' ')}`).join(' ')}`.toLowerCase();
+      return hay.includes(filterQ);
+    });
+  }
   list.forEach((card, idx) => board.appendChild(renderCard(card, idx)));
+  const hint = $('#hint');
+  if (hint) hint.textContent = filterQ ? `筛出 ${list.length} 张` : '';
 
   if (editing) {
     const add = el('button', 'ghost');
@@ -976,6 +1014,7 @@ function boardBlankMenu() {
         await save(); renderTabs(); renderBoard();
       } },
       { sep: true },
+      { label: '撤销布局（Ctrl+Z）', run: () => undoLayout() },
       { label: document.body.classList.contains('editing') ? '退出编辑模式' : '进入编辑模式', run: () => $('#btn-edit').click() },
       { label: `网格参考线：${document.body.classList.contains('grid-guide') ? '开（点关）' : '关（点开）'}`, run: () => toggleGridGuide() },
       { sep: true },
@@ -1110,6 +1149,7 @@ function widgetMenu(e, card, wi) {
     { sep: true },
     { label: '往上挪', run: () => move(-1) },
     { label: '往下挪', run: () => move(1) },
+    { label: '忘掉上次填的值', run: () => { forgetWidgetVals(card, w); renderBoard(); toast('这个控件的记忆清掉了', 2000); } },
     { label: '复制一份', run: async () => {
       card.widgets.splice(wi + 1, 0, JSON.parse(JSON.stringify(w)));
       await save(); renderBoard();
@@ -1271,6 +1311,7 @@ function renderCard(card, idx) {
   else if (area <= 6) node.classList.add('compact');
   if (area <= 4) node.classList.add('mini');
   if (card.hideHead) node.classList.add('hidehead');
+  if (card.schedule && card.schedule.enabled) node.classList.add('scheduled');
   const wcount = (card.widgets || []).length;
   if (card.kind !== 'shortcut' && !card.fill && wcount > 0 && wcount <= 2 && (card.gh || 0) <= 2) node.classList.add('sparse');
   applyGrid(node, card);
@@ -1658,12 +1699,14 @@ function sliderWidget(card, w) {
   const input = el('input');
   input.type = 'range';
   input.min = w.min ?? 0; input.max = w.max ?? 100; input.step = w.step ?? 1;
-  input.value = w.value ?? w.min ?? 0;
+  const remembered = recall(card, w, 'value');
+  input.value = (remembered !== null && remembered !== '') ? Number(remembered) : (w.value ?? w.min ?? 0);
   input.style.flex = '1 1 90px'; input.style.minWidth = '80px';
   const val = el('span', 'label', String(input.value));
   val.style.minWidth = '34px'; val.style.textAlign = 'right';
   const commit = async () => {
     w.value = Number(input.value);
+    remember(card, w, 'value', input.value);
     if (w.run) await doRun(card, w.run, { value: input.value }, `${w.label || '数值'} = ${input.value}`);
     else { await save(); toast(`记下了：${w.label || '数值'} = ${input.value}`, 2500); }
   };
@@ -1678,9 +1721,11 @@ function textWidget(card, w) {
   const input = el('input');
   input.type = 'text';
   input.placeholder = w.placeholder || '';
-  input.value = w.value || '';
+  const remembered = recall(card, w, 'text');
+  input.value = remembered !== null ? remembered : (w.value || '');
   input.style.flex = '1';
   const submit = async () => {
+    remember(card, w, 'text', input.value);
     if (w.binding) await writeBinding(w, input.value);
     if (w.run) await doRun(card, w.run, { text: input.value }, w.label);
   };
@@ -1697,7 +1742,8 @@ function formWidget(card, w) {
     const lab = el('span', 'label', f.label || f.name);
     const input = el('input');
     input.type = f.type || 'text';
-    input.value = f.default ?? '';
+    const remembered = recall(card, w, `f.${f.name}`);
+    input.value = remembered !== null ? remembered : (f.default ?? '');
     input.placeholder = f.placeholder || '';
     input.style.width = f.width || '';
     vals[f.name] = input;
@@ -1710,7 +1756,7 @@ function formWidget(card, w) {
   }
   const submit = async () => {
     const values = {};
-    for (const [k, input] of Object.entries(vals)) values[k] = input.value;
+    for (const [k, input] of Object.entries(vals)) { values[k] = input.value; remember(card, w, `f.${k}`, input.value); }
     await doRun(card, w.run, values, w.submitLabel || '执行');
   };
   const row = el('div', 'row');
@@ -1744,10 +1790,19 @@ function logWidget(card, w) {
 
 async function doRun(card, spec, values, label, opts = {}) {
   if (!spec) return;
+  if (spec.danger === true && opts.confirmed !== true) {
+    const what = spec.kind === 'cmd' ? (spec.line || '')
+      : spec.kind === 'ps' ? [spec.script, ...(spec.args || [])].filter(Boolean).join(' ')
+      : spec.kind === 'open' ? (spec.target || '') : (spec.url || '');
+    if (!confirm(`⚠ ${label || card.title}\n\n会执行：${what || '(未写明)'}\n\n确定？`)) return;
+    opts = { ...opts, confirmed: true };
+  }
   toast(`运行中：${label || card.title}`);
   markRunning(card.id, `运行中：${label || card.title}`);
   try {
-    const r = await api.send('/api/run', 'POST', { cardId: card.id, label, run: spec, values });
+    const body = { cardId: card.id, label, run: spec, values };
+    if (opts.confirmed) body.confirm = true;
+    const r = await api.send('/api/run', 'POST', body);
     const lastLine = ((r.stdout || '').trim().split('\n').map((s) => s.trim()).filter(Boolean).slice(-1)[0]) || '';
     const txt = r.ok ? `✓ ${lastLine || label || ''}　${r.ms}ms` : `✗ exit=${r.exitCode} ${(r.stderr || r.stdout || '').trim().split('\n').slice(-1)[0] || ''}`;
     const full = String(r.stdout || r.stderr || '').replace(/\r\n/g, '\n').trim();
@@ -1763,6 +1818,11 @@ async function doRun(card, spec, values, label, opts = {}) {
     }
     renderBoard();
   } catch (e) {
+    if (/confirm/i.test(e.message) && !opts.retried) {
+      if (confirm(`服务端要求确认：\n\n${e.message}\n\n按确认重跑？`)) {
+        return doRun(card, spec, values, label, { ...opts, confirmed: true, retried: true });
+      }
+    }
     results.set(card.id, { text: `✗ ${e.message}`, ok: false, at: Date.now() });
     card.lastResult = { ok: false, exitCode: -1, ms: 0, label: label || '', at: Date.now(), error: e.message };
     renderBoard();
@@ -1908,6 +1968,40 @@ function stopPollers() {
 
 /* ---------------- 卡片右键 ---------------- */
 
+function cardTargetPath(card) {
+  if (card.kind === 'shortcut' && card.target) return String(card.target);
+  for (const w of card.widgets || []) {
+    const cand = [w.run, ...((w.items || []).map((it) => it && it.run))].filter(Boolean);
+    for (const r of cand) {
+      const target = r.script || r.cmd || r.target || '';
+      if (target) return String(target);
+    }
+  }
+  return '';
+}
+
+async function revealPath(p) {
+  try {
+    const r = await api.send('/api/reveal', 'POST', { path: p });
+    toast(r.dir ? '打开了文件夹' : '打开了所在文件夹', 1800);
+  } catch (e) {
+    toast(`打不开：${e.message}`, 3200);
+  }
+}
+
+async function openScheduleEditor(card) {
+  const cur = card.schedule && card.schedule.enabled ? (card.schedule.daily || card.schedule.every || '') : '';
+  const text = await askText('定时：30m / 1h / 21:30，留空＝关掉', cur);
+  if (text === null) return;
+  const v = String(text).trim();
+  if (!v) delete card.schedule;
+  else if (/^\d{1,2}:\d{2}$/.test(v)) card.schedule = { enabled: true, daily: v };
+  else card.schedule = { enabled: true, every: v };
+  await save();
+  renderBoard();
+  toast(v ? `定时：${v}（服务端每 30 秒查一次）` : '定时已关掉', 3000);
+}
+
 function cardMenu(e, card) {
   const presets = [
     { label: '1×1', gw: 1, gh: 1 },
@@ -1931,7 +2025,9 @@ function cardMenu(e, card) {
     { label: '编辑（可视化）', run: () => openCardEditor(card) },
     { label: '高级（JSON）', run: () => openJsonEditor(card) },
     { label: '卡片文件…', run: () => openFiles(card) },
+    ...(cardTargetPath(card) ? [{ label: '打开所在位置', run: () => revealPath(cardTargetPath(card)) }] : []),
     { label: '执行历史…', run: () => openCardHistory(card) },
+    { label: `定时…${(card.schedule && card.schedule.enabled) ? ' ✓' : ''}`, run: () => openScheduleEditor(card) },
     ...(card.kind === 'shortcut' ? [{ label: '改目标…', run: async () => {
       const t = await askText('快捷方式的目标（exe / lnk / 文件夹 / 网址）', card.target || '');
       if (!t) return;

@@ -60,7 +60,7 @@ const SCHEMA = {
   radio: [
     { path: 'label', label: '名字', type: 'text' },
     { path: 'value', label: '当前值', type: 'text' },
-    { path: 'optionsText', label: '选项', type: 'textarea', hint: '每行一个：显示名=值，例如 希儿=seele' },
+    { path: 'optionsText', label: '选项', type: 'textarea', hint: '每行一个：显示名=值，例如 大=big' },
     { path: 'run', label: '选了以后跑', type: 'run' },
   ],
   slider: [
