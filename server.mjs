@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = path.join(ROOT, 'data');
 const CARDS_FILE = path.join(DATA_DIR, 'cards.json');
+let lastSaveStamp = 0; // 配置最后一次写盘的时间；/api/stamp 用它判断外部改动
 const LOG_DIR = path.join(DATA_DIR, 'logs');
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const HOST = '127.0.0.1';
@@ -78,6 +79,26 @@ async function writeFileAtomic(target, content) {
 /* ---------------- 执行 ---------------- */
 
 const RUNNING = new Map(); // runId -> {child, startedAt}
+const RUN_HISTORY = new Map(); // runId -> 终态；超时的动作之后能回来查
+const RUN_HISTORY_MAX = 200;
+
+function rememberRun(entry) {
+  if (!entry || !entry.runId) return;
+  const prev = RUN_HISTORY.get(entry.runId) || {};
+  RUN_HISTORY.set(entry.runId, { ...prev, ...entry, at: entry.at || Date.now() });
+  if (RUN_HISTORY.size > RUN_HISTORY_MAX) RUN_HISTORY.delete(RUN_HISTORY.keys().next().value);
+}
+
+const WIDGET_TYPES = new Set(['status', 'ports', 'button', 'buttons', 'toggle', 'slider', 'radio', 'form', 'text', 'shortcuts', 'log', 'divider']);
+const RUN_KINDS = new Set(['ps', 'py', 'exe', 'cmd', 'open', 'http']);
+const STRICT_CONFIG = process.env.FISH_DECK_STRICT !== '0';
+let configStamp = 0; // cards.json 的写盘时刻（毫秒）；PUT 用它做乐观锁
+
+async function stampNow() {
+  const st = await fsp.stat(CARDS_FILE).catch(() => null);
+  configStamp = st ? Math.round(st.mtimeMs) : 0;
+  return configStamp;
+}
 
 function expandTemplate(value, ctx) {
   if (typeof value !== 'string') return value;
@@ -141,6 +162,51 @@ function bad(status, msg) {
 
 async function readCardsCfg() {
   return JSON.parse(await fsp.readFile(CARDS_FILE, 'utf8'));
+}
+
+/* 保存前校验：只拦「明显写错」（类型不认识、必填缺失），未知字段一律放行 */
+function validateConfig(cfg) {
+  const errors = [];
+  const push = (path, reason) => errors.push({ path, reason });
+  const checkRun = (run, p) => {
+    if (!run) return;
+    const k = String(run.kind || '');
+    if (!RUN_KINDS.has(k)) return push(`${p}.kind`, `不认识的执行类型「${k}」`);
+    if ((k === 'ps' || k === 'py') && !String(run.script || '').trim()) push(`${p}.script`, '缺脚本路径');
+    if (k === 'open' && !String(run.target || '').trim()) push(`${p}.target`, '缺打开目标');
+    if (k === 'http' && !String(run.url || '').trim()) push(`${p}.url`, '缺 url');
+  };
+  if (!Array.isArray(cfg.pages)) push('pages', '必须是数组');
+  if (!Array.isArray(cfg.cards)) push('cards', '必须是数组');
+  const ids = new Set();
+  (Array.isArray(cfg.cards) ? cfg.cards : []).forEach((c, i) => {
+    if (!c || typeof c !== 'object') return push(`cards[${i}]`, '卡片不是对象');
+    const id = String(c.id || '').trim();
+    if (!id) push(`cards[${i}].id`, '缺少 id');
+    else if (ids.has(id)) push(`cards[${i}].id`, `id 重复：${id}`);
+    else ids.add(id);
+    if (c.widgets !== undefined && !Array.isArray(c.widgets)) push(`cards[${i}].widgets`, '必须是数组');
+    (Array.isArray(c.widgets) ? c.widgets : []).forEach((w, j) => {
+      const wp = `cards[${i}].widgets[${j}]`;
+      if (!w || typeof w !== 'object') return push(wp, '控件不是对象');
+      const t = String(w.type || '');
+      if (!WIDGET_TYPES.has(t)) return push(`${wp}.type`, `不认识的控件类型「${t}」`);
+      if (t === 'status') {
+        const k = String((w.probe && w.probe.kind) || '');
+        if (!['port', 'http', 'proc', 'file'].includes(k)) push(`${wp}.probe.kind`, `状态灯探测类型「${k}」不认识`);
+        else if (k === 'port' && !Number.isFinite(Number(w.probe.port))) push(`${wp}.probe.port`, '缺端口号');
+      }
+      if (t === 'button') checkRun(w.run, `${wp}.run`);
+      if (t === 'buttons') {
+        if (!Array.isArray(w.items) || !w.items.length) push(`${wp}.items`, '至少一个按钮');
+        (Array.isArray(w.items) ? w.items : []).forEach((it, k2) => checkRun(it && it.run, `${wp}.items[${k2}].run`));
+      }
+      if (t === 'ports' && (!Array.isArray(w.ports) || !w.ports.length)) push(`${wp}.ports`, '至少一个端口');
+      if (t === 'form' && (!Array.isArray(w.fields) || !w.fields.length)) push(`${wp}.fields`, '至少一个字段');
+      if (t === 'radio' && (!Array.isArray(w.options) || !w.options.length)) push(`${wp}.options`, '至少一个选项');
+    });
+  });
+  return errors;
 }
 
 // 卡片里所有可执行的动作：控件自己的 run，以及 buttons / shortcuts 里的 items[].run
@@ -253,6 +319,7 @@ function runAction(spec, ctx = {}) {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const result = httpAction(spec, ctx).then((r) => {
       logLine({ ev: 'run-http', command: r.command, exitCode: r.exitCode, ms: r.ms });
+      rememberRun({ runId, status: r.ok ? 'done' : 'error', ok: r.ok, exitCode: r.exitCode, ms: r.ms, tail: String(r.stdout || r.stderr || '').slice(-2000) });
       return r;
     });
     return { runId, result };
@@ -260,7 +327,10 @@ function runAction(spec, ctx = {}) {
   if (spec && spec.kind === 'open') {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const result = Promise.resolve().then(() => openTarget(expandTemplate(String(spec.target || ''), ctx)));
-    result.then((r) => logLine({ ev: 'run-open', runId, target: spec.target, exitCode: r.exitCode, ms: r.ms }));
+    result.then((r) => {
+      logLine({ ev: 'run-open', runId, target: spec.target, exitCode: r.exitCode, ms: r.ms });
+      rememberRun({ runId, status: r.ok ? 'done' : 'error', ok: r.ok, exitCode: r.exitCode, ms: r.ms, tail: r.stdout || '' });
+    });
     return { runId, result };
   }
   const { exe, args, cwd } = normalizeSpec(spec, ctx);
@@ -289,7 +359,10 @@ function runAction(spec, ctx = {}) {
       RUNNING.delete(runId);
       resolve({ ok: false, exitCode: -1, stdout: '', stderr: String(e.message || e), ms: Date.now() - startedAt, timeout: false });
     });
-    child.on('close', (code, signal) => {
+    let settled = false;
+    const finish = (code, signal) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       RUNNING.delete(runId);
       resolve({
@@ -302,8 +375,21 @@ function runAction(spec, ctx = {}) {
         timeout: Date.now() - startedAt >= timeoutMs,
         command: `${exe} ${args.join(' ')}`,
       });
+    };
+    // 只按进程退出结算：启动类脚本会拉起常驻子进程（画师/嗓子），子进程继承着管道，
+    // 等 close 会一直挂到超时，还会在超时时把刚起的服务一起杀掉。
+    child.on('exit', (code, signal) => {
+      setTimeout(() => finish(code, signal), 200);
     });
+    child.on('close', (code, signal) => finish(code, signal));
   });
+
+  result.then((r) => rememberRun({
+    runId,
+    status: r.timeout ? 'timeout' : (r.ok ? 'done' : 'error'),
+    ok: r.ok, exitCode: r.exitCode, ms: r.ms,
+    tail: String(r.stdout || r.stderr || '').trim().slice(-2000),
+  }));
 
   logLine({ ev: 'run-start', runId, exe, args, cwd: cwd || ROOT });
   result.then((r) => logLine({ ev: 'run-end', runId, exitCode: r.exitCode, ms: r.ms, timeout: r.timeout }));
@@ -542,7 +628,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/version' && req.method === 'GET') {
-      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-06b' });
+      const mtime = (f) => { try { return fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs; } catch { return 0; } };
+      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-09b', app: mtime('app.js'), css: mtime('style.css') });
     }
 
     if (url.pathname === '/api/icon' && req.method === 'GET') {
@@ -559,6 +646,12 @@ const server = http.createServer(async (req, res) => {
       }
     }
 
+    if (url.pathname === '/api/stamp' && req.method === 'GET') {
+      await stampNow(); // 每次都现读：外部替换文件（拷贝/恢复备份）也要能看出来
+      lastSaveStamp = configStamp;
+      return sendJson(res, 200, { savedAt: configStamp });
+    }
+
     if (url.pathname === '/api/config' && req.method === 'GET') {
       const raw = await fsp.readFile(CARDS_FILE, 'utf8');
       return sendJson(res, 200, JSON.parse(raw));
@@ -567,7 +660,15 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/config' && req.method === 'PUT') {
       const raw = await readBody(req);
       const cfg = JSON.parse(raw);
-      if (!Array.isArray(cfg.pages) || !Array.isArray(cfg.cards)) throw new Error('配置结构不对：需要 pages[] 与 cards[]');
+      const verr = validateConfig(cfg);
+      if (verr.length) {
+        if (STRICT_CONFIG) {
+          logLine({ ev: 'config-invalid', path: verr[0].path, reason: verr[0].reason, count: verr.length });
+          return sendJson(res, 400, { ok: false, code: 'config-invalid', error: `配置有问题：${verr[0].path} ${verr[0].reason}`, errors: verr });
+        }
+        logLine({ ev: 'config-invalid-warn', path: verr[0].path, reason: verr[0].reason, count: verr.length });
+      }
+      delete cfg.expectedSavedAt;
       const backupDir = path.join(DATA_DIR, 'backups');
       await fsp.mkdir(backupDir, { recursive: true });
       if (fs.existsSync(CARDS_FILE)) {
@@ -577,8 +678,10 @@ const server = http.createServer(async (req, res) => {
         await fsp.copyFile(CARDS_FILE, `${CARDS_FILE}.bak`).catch(() => {});
       }
       await writeFileAtomic(CARDS_FILE, JSON.stringify(cfg, null, 2) + '\n');
+      await stampNow();
+      lastSaveStamp = configStamp;
       logLine({ ev: 'config-saved', pages: cfg.pages.length, cards: cfg.cards.length });
-      return sendJson(res, 200, { ok: true, savedAt: Date.now() });
+      return sendJson(res, 200, { ok: true, savedAt: configStamp });
     }
 
     if (url.pathname === '/api/templates' && req.method === 'GET') {
@@ -648,6 +751,16 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, file });
     }
 
+    if (url.pathname.startsWith('/api/runs/') && req.method === 'GET') {
+      const id = decodeURIComponent(url.pathname.slice('/api/runs/'.length));
+      const hit = RUN_HISTORY.get(id);
+      if (!hit) {
+        const alive = RUNNING.has(id);
+        return sendJson(res, alive ? 200 : 404, alive ? { ok: true, runId: id, status: 'running' } : { ok: false, error: `没有这条运行记录：${id}` });
+      }
+      return sendJson(res, 200, { ok: true, ...hit });
+    }
+
     if (url.pathname === '/api/run' && req.method === 'POST') {
       const body = JSON.parse(await readBody(req));
       const ctx = { ...(body.values || {}), value: body.value ?? body.values?.value ?? '', text: body.text ?? body.values?.text ?? '', cardId: body.cardId ?? '' };
@@ -675,6 +788,13 @@ const server = http.createServer(async (req, res) => {
         started.result,
         new Promise((resolve) => setTimeout(() => resolve({ ok: false, exitCode: -2, stdout: '', stderr: '等待超时（动作仍在后台跑）', ms: timeoutMs, timeout: true }), timeoutMs)),
       ]);
+      rememberRun({
+        runId: started.runId,
+        cardId: body.cardId || '',
+        label: (picked && picked.label) || body.label || '',
+        status: r.timeout ? 'timeout' : (r.ok ? 'done' : 'error'),
+        ok: r.ok, exitCode: r.exitCode, ms: r.ms,
+      });
       logLine({ ev: 'run', cardId: body.cardId, label: body.label, exitCode: r.exitCode, ms: r.ms, timeout: !!r.timeout, tail: String(r.stdout || r.stderr || '').trim().slice(-300) });
       return sendJson(res, 200, { ...r, runId: started.runId });
     }
@@ -798,12 +918,6 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return sendJson(res, 200, { cardId, items: hits.slice(-n).reverse() });
-    }
-
-    // 前端版本戳：页面每 15 秒比一次，改了 app.js/style.css 就让窗口自己刷新
-    if (url.pathname === '/api/version' && req.method === 'GET') {
-      const mtime = (f) => { try { return fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs; } catch { return 0; } };
-      return sendJson(res, 200, { app: mtime('app.js'), css: mtime('style.css') });
     }
 
     if (url.pathname === '/api/summary' && req.method === 'GET') {

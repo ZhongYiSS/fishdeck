@@ -15,6 +15,12 @@
   --s: 300px;
   --m: 400px;
   --l: 560px;
+
+  /* ---- 卡片外观尺度：要改尺寸只改这里 ---- */
+  --unit: 26px;        /* 卡内一行的高度 */
+  --pad-card: 10px;    /* 普通卡内边距 */
+  --ink-pad: 2px;      /* 子卡离格线的边 */
+  --ink-gap: 4px;      /* 子卡之间净空 = ink-pad * 2 */
 }
 
 * { box-sizing: border-box; }
@@ -63,14 +69,14 @@ html, body {
   background: linear-gradient(180deg, var(--card) 0%, #181d25 100%);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  padding: 14px 14px 12px;
+  padding: var(--pad-card) var(--pad-card) calc(var(--pad-card) - 2px);
   display: flex; flex-direction: column; gap: 10px;
   min-height: 0;
   overflow: hidden;
   transition: border-color .15s, transform .15s, box-shadow .15s;
   position: relative;
 }
-.card-body { overflow: auto; min-height: 0; }
+.card-body { overflow: auto; min-height: 0; flex: 1 1 auto; }
 .card:hover { border-color: #3a445a; }
 .card.dragging { opacity: .45; }
 .card.drop-target { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(139,123,255,.25) inset; }
@@ -92,14 +98,13 @@ html, body {
 .card:hover .resize { opacity: .75; }
 
 .card-head { display: flex; align-items: center; gap: 8px; }
-.card-title { font-weight: 600; flex: 1; }
+.card-title { font-weight: 600; flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-title[contenteditable="true"] { outline: 1px dashed var(--line); border-radius: 6px; padding: 0 4px; }
 .card-idx { color: var(--muted); font-size: calc(11px * var(--fs-scale, 1)); }
 .card-tools { display: none; gap: 4px; }
 body.editing .card-tools { display: flex; }
 body.editing .card { border-style: dashed; }
 
-.card-body { display: flex; flex-direction: column; gap: 8px; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .row .grow { flex: 1; }
 .label { color: var(--muted); font-size: calc(12px * var(--fs-scale, 1)); }
@@ -382,7 +387,7 @@ body.light .card { background: color-mix(in srgb, #ffffff calc(var(--card-alpha,
 .card.compact .card-title { font-size: calc(13px * var(--fs-scale, 1)); }
 .card.compact .cardsub { display: none; }
 .card.compact .card-tools button { padding: 0 4px; font-size: calc(12px * var(--fs-scale, 1)); }
-.card.compact .card-body { padding: 6px 8px; gap: 4px; }
+.card.compact .card-body { gap: 4px; }
 .card.compact .widget { margin: 0; }
 .card.compact .card-foot { display: none; }
 
@@ -395,8 +400,6 @@ body.light .card { background: color-mix(in srgb, #ffffff calc(var(--card-alpha,
 .askrow { display:flex; gap:10px; justify-content:flex-end; margin-top:12px; }
 
 /* ---- 控件横排：窄控件并排，宽控件（状态/滑杆/表单/日志/快捷方式）独占一行 ---- */
-.card-body { display: flex; flex-direction: row; flex-wrap: wrap; gap: 8px; align-items: flex-start; align-content: flex-start; }
-.card-body[data-layout="col"] { flex-direction: column; flex-wrap: nowrap; }
 .widget { flex: 0 1 auto; min-width: 0; }
 .widget.wide { flex: 1 1 100%; }
 .widget .btnrow, .widget .row { flex-wrap: wrap; }
@@ -415,18 +418,16 @@ body.light .card { background: color-mix(in srgb, #ffffff calc(var(--card-alpha,
 .widget[data-span="third"] { flex: 0 1 calc(33.333% - 6px); }
 
 /* ---- 紧凑卡：小格子（2×2 这类）把留白压到最小 ---- */
-.card.compact { padding: 10px 11px 8px; gap: 7px; }
-.card.tiny { padding: 8px 9px 7px; gap: 4px; }
+.card.compact { --pad-card: 10px; gap: 7px; }
+.card.tiny { --pad-card: 6px; gap: 4px; }
 .card.tiny .card-tools { display: none; }
 .card.tiny .card-head { gap: 0; padding: 2px 4px; }
 .card.tiny .card-title { font-size: calc(10px * var(--fs-scale, 1)); line-height: 1.1; }
-.card.tiny .card-body { align-items: stretch; padding: 4px; }
 .card.tiny .card-body .row button, .card.tiny .card-body > .widget > .row > button { min-width: 0; padding: 2px 3px; font-size: calc(11px * var(--fs-scale, 1)); }
 .card.tiny:hover .card-tools, body.editing .card.tiny .card-tools { display: flex; }
 .card.compact .card-head, .card.tiny .card-head { gap: 6px; }
 .card.compact .card-title, .card.tiny .card-title { font-size: calc(13px * var(--fs-scale, 1)); }
 .card.compact .cardsub, .card.tiny .cardsub { display: none; }
-.card.compact .card-body, .card.tiny .card-body { gap: 6px; }
 .card.compact .card-body > .widget > .row, .card.tiny .card-body > .widget > .row { gap: 4px; }
 .card.compact .status, .card.tiny .status { font-size: calc(12px * var(--fs-scale, 1)); gap: 6px; }
 .card.compact .status .val, .card.tiny .status .val { font-size: calc(11px * var(--fs-scale, 1)); }
@@ -443,10 +444,9 @@ body.light .card { background: color-mix(in srgb, #ffffff calc(var(--card-alpha,
 /* 编辑模式不改布局：收起的标题保持收起，只是不再有交互 */
 
 /* ---- mini 档（2×2、2×3 这种）：留白再收一层，状态文字与按钮都缩一号 ---- */
-.card.mini { padding: 7px 8px 6px; gap: 5px; border-radius: calc(var(--radius) * .8); }
+.card.mini { --pad-card: 6px; gap: 5px; border-radius: calc(var(--radius) * .8); }
 .card.mini .card-head { gap: 4px; }
 .card.mini .card-title { font-size: calc(12px * var(--fs-scale, 1)); }
-.card.mini .card-body { gap: 4px; }
 .card.mini .status { font-size: calc(11px * var(--fs-scale, 1)); gap: 5px; }
 .card.mini .status .val { font-size: calc(10px * var(--fs-scale, 1)); }
 .card.mini button { padding: 3px 7px; font-size: calc(11px * var(--fs-scale, 1)); border-radius: 6px; }
@@ -459,7 +459,7 @@ body.light .card { background: color-mix(in srgb, #ffffff calc(var(--card-alpha,
 .card.shortcut .card-head .badge,
 .card.shortcut .card-head .cardsub,
 .card.shortcut .card-head .card-tools { display: none; }
-.card.shortcut .card-body { display: flex; align-items: center; justify-content: center; padding: 4px; }
+.card.shortcut .card-body { padding: 0; }
 .sc-tile { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   width: 100%; height: 100%; cursor: pointer; user-select: none; border-radius: 8px; }
 .sc-tile:hover { background: rgba(255, 255, 255, .04); }
@@ -474,18 +474,16 @@ body.light .card { background: color-mix(in srgb, #ffffff calc(var(--card-alpha,
 /* ---- 小格子瘦身：尺寸徽章只在编辑模式显示，稀疏卡片里的按钮铺开居中 ---- */
 .badge { display: none; }
 body.editing .badge { display: none; }
-.card.tiny .card-head { height: 16px; padding: 0 6px; gap: 2px; }
+.card.tiny .card-head { padding: 0 6px; gap: 2px; }
 .card.tiny .card-title { font-size: calc(11px * var(--fs-scale, 1)); }
 .card.compact .card-head { padding: 4px 8px; }
-.card.sparse .card-body { align-items: center; justify-content: center; }
 .card.sparse .widget { flex: 1 1 100%; display: flex; }
 .card.sparse .widget .row { flex: 1; width: 100%; justify-content: center; align-content: center; }
 .card.sparse .widget .row button { flex: 1 1 auto; min-width: min(100%, 56px); min-height: 26px; white-space: nowrap; }
 .card.sparse .widget .row .toggle { align-self: center; }
 
 /* ---- 纯按钮墙（1×N / N×1 且按钮数填满）---- */
-.card.btnwall { padding: 0; }
-.card.btnwall .card-body { flex: 1; padding: 4px; gap: 4px; align-items: stretch; align-content: stretch; justify-content: stretch; }
+.card.btnwall { --pad-card: 0px; }
 .card.btnwall-h .card-body { flex-direction: row; flex-wrap: nowrap; }
 .card.btnwall-v .card-body { flex-direction: column; flex-wrap: nowrap; }
 .card.btnwall .widget { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; }
@@ -494,7 +492,6 @@ body.editing .badge { display: none; }
 .card.holding { outline: 2px dashed var(--accent); }
 
 /* ---- 撑满高度 ---- */
-.card.fill .card-body { flex: 1; }
 .card.fill .card-body .widget[data-span="full"], .card.fill .card-body .widget.wide { flex: 1 1 100%; }
 .card.fill .card-body .logbox, .card.fill .card-body pre { flex: 1; max-height: none; }
 
@@ -521,8 +518,7 @@ body.light ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, .32); bac
 
 /* 撑满高度：让显示类控件真的长到卡底 */
 .card.fill { display: flex; flex-direction: column; }
-.card.fill .card-body { flex: 1; flex-direction: column; flex-wrap: nowrap; align-content: stretch; }
-.card.fill .card-body > .widget { flex: 1 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; }
+.card.fill .card-body > .widget { display: flex; flex-direction: column; }
 .card.fill .card-body > .widget .logbox { flex: 1; max-height: none; overflow: auto; }
 
 /* 拖动时的高亮目标格 */
@@ -545,14 +541,13 @@ body.light ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, .32); bac
 .widget[data-drop="1"] { outline: 2px dashed var(--accent); outline-offset: 2px; }
 
 /* 按钮墙：每格均分、极窄时也不挤爆 */
-.card.btnwall { padding: 4px; gap: 4px; }
+.card.btnwall { --pad-card: 4px; gap: 4px; }
 .card.btnwall .card-head { display: none; }
 .card.btnwall-v .card-body { flex-direction: column; flex-wrap: nowrap; }
 .card.btnwall-h .card-body { flex-direction: row; flex-wrap: nowrap; }
-.card.btnwall .card-body { gap: 3px; align-content: stretch; align-items: stretch; }
 .card.btnwall .card-body > * { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; }
 .card.btnwall .walltitle { padding: 0; font-size: calc(11px * var(--fs-scale, 1)); line-height: 1.05; letter-spacing: -0.3px; overflow: hidden; }
-.card.btnwall .widget { width: 100%; height: 100%; }
+
 .card.btnwall .widget .row { width: 100%; height: 100%; }
 .card.btnwall .widget button { width: 100%; height: 100%; min-height: 0; padding: 0 2px; font-size: calc(11px * var(--fs-scale, 1)); line-height: 1.05; }
 
@@ -565,26 +560,47 @@ body.editing .widget { cursor: grab; }
 body.editing .widget:active { cursor: grabbing; }
 
 /* 标题当成 body 里的第一格：宽度四档 + 细条卡里占一槽 */
-.card-body > .card-head { flex: 0 1 100%; min-width: 0; }
-.card-head[data-span="half"] { flex: 0 1 calc(50% - 5px); }
-.card-head[data-span="third"] { flex: 0 1 calc(33.333% - 6px); }
-.card-head[data-span="two-thirds"] { flex: 0 1 calc(66.666% - 4px); }
-.card-head[data-span="full"] { flex: 0 1 100%; }
-.card.btnwall .card-body > .card-head { flex: 1 1 0; min-height: 0; justify-content: center; padding: 0; }
+.card.btnwall .card-body > .card-head { justify-content: center; padding: 0; }
 .card.btnwall .card-head .card-title { font-size: calc(12px * var(--fs-scale, 1)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 卡片内部 = 自己的小网格：子卡绝对定位，拖动/拉伸改 gx/gy/gw/gh */
-.card-body { display: block; position: relative; overflow: auto; }
-.card-body > * { position: absolute; }
+.card-body { display: block; position: relative; overflow: auto; padding: 0; }
+.card-body > .card-head { width: auto; max-width: calc(100% - var(--x, 0px)); }
+
+/* 卡片编辑器里填了「字号（px）」的卡：标题和卡内文字按这个字号走，不再按卡宽自适应 */
+.card[data-fs] .card-head { font-size: var(--fs-card) !important; }
+.card[data-fs] .card-title { font-size: var(--fs-card) !important; }
+.card[data-fs] .card-body .sc-name,
+.card[data-fs] .card-body .label,
+.card[data-fs] .card-body .hint,
+.card[data-fs] .card-body .txt,
+.card[data-fs] .card-body .val,
+.card[data-fs] .card-body .status,
+.card[data-fs] .card-body button,
+.card[data-fs] .card-body .wt { font-size: var(--fs-card) !important; }
+.card-body > * {
+  position: absolute;
+  left: var(--x, 0);
+  top: var(--y, 0);
+  width: var(--w, auto);
+  height: var(--h, auto);
+}
 .subitem { min-width: 0; min-height: 0; }
 body.editing .subitem { outline: 1px dashed rgba(139, 123, 255, .55); outline-offset: 1px; border-radius: 8px; }
 .subresize {
-  position: absolute; right: -2px; bottom: -2px; width: 14px; height: 14px;
-  cursor: nwse-resize; border-radius: 4px; opacity: .7;
-  background: var(--accent, #8b7bff);
+  position: absolute; width: 14px; height: 14px;
+  border-radius: 4px; opacity: .35; z-index: 6;
+  background: var(--accent, #8b7bff); touch-action: none;
 }
+.subresize.tl { left: 0; top: 0; cursor: nwse-resize; }
+.subresize.tr { right: 0; top: 0; cursor: nesw-resize; }
+.subresize.bl { left: 0; bottom: 0; cursor: nesw-resize; }
+.subresize.br { right: 0; bottom: 0; cursor: nwse-resize; }
 .subresize:hover { opacity: 1; }
 body:not(.editing) .subresize { display: none; }
+
+/* 拖动中锁住文字选中 */
+body.drag-lock, body.drag-lock * { user-select: none !important; -webkit-user-select: none !important; }
 
 /* 行高固定成格子尺寸：卡片上下拖动与提示框的步长一致 */
 .board { grid-auto-rows: var(--cell, 30px); }
@@ -706,3 +722,53 @@ body.grid-guide #board {
 .askradio { display: flex; flex-direction: column; gap: 6px; }
 .askradio .radioitem { display: flex; align-items: center; gap: 8px; font-size: calc(13px * var(--fs-scale, 1)); color: var(--text); }
 .askradio .radioitem input { accent-color: var(--accent); }
+
+/* ---- 子网格（12 列 × 26px）：控件拖多大，里面的按钮就多大 ---- */
+.card-body .subitem > .row,
+.card-body .subitem > .btnrow { height: 100%; align-items: stretch; }
+.card-body .subitem > .row > button,
+.card-body .subitem > .btnrow > button { height: 100%; }
+.card-body .subitem > .radios,
+.card-body .subitem > .label,
+.card-body .subitem > .statusline { height: 100%; display: flex; align-items: center; }
+
+/* ---------- 下拉框统一深色（原生 option 也一起） ---------- */
+select, option { color-scheme: dark; }
+select { background: #141922; color: var(--text); }
+option { background: #141922; color: var(--text); }
+body.light select, body.light option { color-scheme: light; background: #ffffff; color: #1a1a1a; }
+.itemrow .mini { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: calc(12px * var(--fs-scale, 1)); white-space: nowrap; }
+.itemrow input[type="checkbox"] { width: auto; }
+
+/* 按钮长动作的等待态 */
+.btn-spin {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 6px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: btn-spin .8s linear infinite;
+}
+@keyframes btn-spin { to { transform: rotate(360deg); } }
+button[disabled] { cursor: progress; }
+
+/* 字号跟随控件：外观面板的「字号跟随控件大小」开关（body.fit-font） */
+body.fit-font .card-body .subitem,
+body.fit-font .card-body .subitem button,
+body.fit-font .card-body .subitem input,
+body.fit-font .card-body .subitem select,
+body.fit-font .card-body .subitem .status,
+body.fit-font .card-body .subitem .status .val,
+body.fit-font .card-body .subitem .label,
+body.fit-font .card-body .subitem .foot,
+body.fit-font .card-body .subitem .logbox,
+body.fit-font .card-body .subitem .sc-name { font-size: var(--fs-card, var(--fit, calc(13px * var(--fs-scale, 1)))) !important; }
+body.fit-font .card-title { font-size: var(--fs-card, var(--fit, calc(14px * var(--fs-scale, 1)))) !important; }
+.card.resizing .card-body { overflow: hidden !important; }
+
+/* 整窗倍率到 0.7 封底后：不再缩格子，保住 20 列宽度，窗口不够就横向滚动（视口外的格子藏在滚动里） */
+body.zoom-floor #board { min-width: 1392px; }
+body.zoom-floor { overflow-x: auto; }

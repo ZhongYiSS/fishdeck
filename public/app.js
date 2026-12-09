@@ -16,6 +16,9 @@ import { buildWidgetForm } from './editor.js';
 let cfg = { pages: [], cards: [] };
 let pageId = null;
 let filterQ = '';
+const BUILD = '2026-12-09b';   // 改前端就换一下，方便一眼确认加载的是哪版
+document.documentElement.dataset.build = BUILD;
+if (document.title === '卡片台') document.title = '卡片台 · ' + BUILD;
 
 /* 控件「记得上次填的值」：按 卡片 id + 控件序号 存 localStorage */
 function wkey(card, w) { return `fishdeck.vals.${card.id}.${(card.widgets || []).indexOf(w)}`; }
@@ -77,16 +80,18 @@ async function load() {
 }
 
 let saving = false, savingAgain = false;
-async function save() {
+async function save(opts) {
   if (saving) { savingAgain = true; return true; }
   saving = true;
   try {
     const r = await api.send('/api/config', 'PUT', cfg);
     if (r && r.ok === false) throw new Error(r.error || '保存失败');
-    toast('已保存');
+    if (!(opts && opts.quiet)) toast('已保存');
     return true;
   } catch (err) {
-    toast(`保存失败：${err.message}`, 4000);
+    toast(`保存失败：${err.message}`, 5000);
+    // 没存上就把界面拉回磁盘上的真实配置，别让改了一半的卡留在屏幕上
+    try { const fresh = await api.get('/api/config'); if (fresh && fresh.cards) { Object.assign(cfg, fresh); renderBoard(); } } catch { /* 取不回来就算了，反正已经报错了 */ }
     return false;
   } finally {
     saving = false;
@@ -408,8 +413,13 @@ function renderTabs() {
     add.onclick = async () => {
       const title = await askText('新页名字', '新页');
       if (!title) return;
-      cfg.pages.push({ id: `p${Date.now()}`, title });
-      await save(); renderTabs();
+      const id = `p${Date.now()}`;
+      cfg.pages.push({ id, title });
+      await save();
+      // 新建完直接切过去，别让人再点一下
+      pageId = id;
+      localStorage.setItem('fishdeck.page', pageId);
+      renderTabs(); renderBoard();
     };
     tabs.appendChild(add);
   }
@@ -466,8 +476,8 @@ function openMenu(e, items) {
   document.body.appendChild(menu);
   const { innerWidth: W, innerHeight: H } = window;
   const r = menu.getBoundingClientRect();
-  menu.style.left = `${Math.min(e.clientX, W - r.width - 8)}px`;
-  menu.style.top = `${Math.min(e.clientY, H - r.height - 8)}px`;
+  menu.style.left = `${Math.min(e.clientX / UI_ZOOM, (W - r.width - 8) / UI_ZOOM)}px`;
+  menu.style.top = `${Math.min(e.clientY / UI_ZOOM, (H - r.height - 8) / UI_ZOOM)}px`;
   openMenuEl = menu;
 }
 
@@ -489,7 +499,7 @@ $('#btn-reload').onclick = () => location.reload();            // 真刷新界�
 /* ---------------- 外观 ---------------- */
 
 const LOOK_KEY = 'fishdeck.look';
-const DEFAULT_LOOK = { fs: 1, font: '', alpha: 1, bg: '', dim: 0.35, density: 'std', radius: 14, shadow: 'soft', theme: 'dark' };
+const DEFAULT_LOOK = { fs: 1, font: '', alpha: 1, bg: '', dim: 0.35, density: 'std', radius: 14, shadow: 'soft', theme: 'dark', fit: true };
 const DENSITY = {
   tight: { gap: '10px', x: '16px', y: '14px' },
   std: { gap: '14px', x: '24px', y: '22px' },
@@ -500,7 +510,6 @@ const SHADOW = {
   soft: { dark: '0 4px 14px rgba(0,0,0,.25)', light: '0 4px 14px rgba(30,40,60,.12)' },
   deep: { dark: '0 10px 28px rgba(0,0,0,.42)', light: '0 10px 28px rgba(30,40,60,.18)' },
 };
-const FS_LEVELS = [['小', 0.88], ['中', 1], ['大', 1.12], ['特大', 1.28]];
 const FONT_CHOICES = [
   ['', '系统默认（Segoe UI / 微软雅黑）'],
   ['"Microsoft YaHei UI", "Microsoft YaHei", sans-serif', '微软雅黑 UI'],
@@ -536,6 +545,7 @@ function applyLook(look) {
   const sh = SHADOW[l.shadow] || SHADOW.soft;
   root.setProperty('--shadow', l.theme === 'light' ? sh.light : sh.dark);
   document.body.classList.toggle('light', l.theme === 'light');
+  document.body.classList.toggle('fit-font', l.fit !== false);
 
   // 背景图直接铺在 <html> 上：整页画布最底层，不会被子元素或 body 背景挡住。
   const dim = Number(l.dim ?? 0);
@@ -589,14 +599,15 @@ function openLookPanel() {
   };
   const save = () => applyLook(look);
 
-  const fsSel = el('select');
-  for (const [name, v] of FS_LEVELS) {
-    const o = el('option', '', `${name}（${Math.round(v * 100)}%）`);
-    o.value = String(v);
-    if (Math.abs((look.fs || 1) - v) < 0.001) o.selected = true;
-    fsSel.appendChild(o);
-  }
-  fsSel.onchange = () => { look.fs = Number(fsSel.value); save(); };
+  const fsIn = el('input');
+  fsIn.type = 'number'; fsIn.min = '50'; fsIn.max = '200'; fsIn.step = '5';
+  fsIn.style.width = '92px';
+  fsIn.value = String(Math.round((look.fs || 1) * 100));
+  fsIn.oninput = () => {
+    const v = Number(fsIn.value);
+    if (!Number.isFinite(v) || v < 50 || v > 200) return;
+    look.fs = v / 100; save();
+  };
 
   const fontSel = el('select');
   for (const [v, name] of FONT_CHOICES) {
@@ -697,17 +708,23 @@ function openLookPanel() {
   const radiusSel = selFrom([[8, '方正 8'], [14, '标准 14'], [20, '柔和 20']], look.radius || 14, (v) => { look.radius = Number(v); save(); });
   const shadowSel = selFrom([['none', '无'], ['soft', '轻'], ['deep', '重']], look.shadow || 'soft', (v) => { look.shadow = v; save(); });
   const themeSel = selFrom([['dark', '深色'], ['light', '浅色']], look.theme || 'dark', (v) => { look.theme = v; save(); });
+  const fitBox = el('input');
+  fitBox.type = 'checkbox';
+  fitBox.checked = look.fit !== false;
+  fitBox.onchange = () => { look.fit = fitBox.checked; save(); };
 
   body.append(
-    row('字号', fsSel),
+    row('字号（%）', fsIn),
     row('字体', fontSel),
     row('密度', densitySel),
     row('圆角', radiusSel),
     row('阴影', shadowSel),
     row('主题', themeSel),
+    row('字号跟随控件大小', fitBox),
     row('卡片不透明', (() => { const w = el('div'); w.style.display = 'flex'; w.style.gap = '10px'; w.style.alignItems = 'center'; w.append(alpha, alphaTxt); return w; })()),
     row('背景变暗', (() => { const w = el('div'); w.style.display = 'flex'; w.style.gap = '10px'; w.style.alignItems = 'center'; w.append(dim, dimTxt); return w; })()),
     bgRow,
+    row('版本', el('span', 'hint', BUILD)),
     reset,
   );
 
@@ -736,6 +753,16 @@ $('#btn-look').onclick = () => openLookPanel();
     }
   });
 })();
+
+/* 整窗尺寸变了：组件的参考宽度跟着重算一次（换屏幕、改窗口大小后不留大片空白） */
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    applyUiZoom();
+    renderBoard();
+  }, 600);
+});
 
 /* ---------------- 配置备份 / 还原 ---------------- */
 
@@ -973,8 +1000,8 @@ function startMove(card, node, e, opts = {}) {
     return g;
   })();
   const onMove = (ev) => {
-    const gx = Math.round((ev.clientX - grabX - br.left) / (cell + gap));
-    const gy = Math.round((ev.clientY - grabY - br.top) / (cell + gap));
+    const gx = Math.round((ev.clientX - grabX - br.left) / UI_ZOOM / (cell + gap));
+    const gy = Math.round((ev.clientY - grabY - br.top) / UI_ZOOM / (cell + gap));
     const nx = Math.max(0, Math.min(COLS - card.gw, gx));
     const ny = Math.max(0, gy);
     const el2 = document.elementFromPoint(ev.clientX, ev.clientY);
@@ -990,6 +1017,7 @@ function startMove(card, node, e, opts = {}) {
   const onUp = async (upEv) => {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
+    document.body.classList.remove('drag-lock');
     node.classList.remove('moving');
     ghost.style.display = 'none';
     ghost.style.display = 'none';
@@ -1000,11 +1028,8 @@ function startMove(card, node, e, opts = {}) {
     const under = upEv ? document.elementFromPoint(upEv.clientX, upEv.clientY) : null;
     const tabHit = under && under.closest ? under.closest('#tabs button[data-id]') : null;
     if (tabHit && tabHit.dataset.id && tabHit.dataset.id !== card.page) {
-      card.page = tabHit.dataset.id;
-      card.gx = 0; card.gy = 0;
-      await save();
-      toast(`已移到「${tabHit.textContent.trim()}」`, 2200);
-      renderBoard();
+      const spot = await moveCardToPage(card, tabHit.dataset.id);
+      if (spot) toast(`已移到「${tabHit.textContent.trim()}」第 ${spot.gy + 1} 行`, 2200);
       return;
     }
     settle(card);
@@ -1012,6 +1037,8 @@ function startMove(card, node, e, opts = {}) {
     await save();
     renderBoard();
   };
+  e.preventDefault();
+  document.body.classList.add('drag-lock');
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onUp);
   node.classList.add('moving');
@@ -1028,10 +1055,11 @@ function startResize(card, node, e) {
   const originX = e.clientX, originY = e.clientY;
   const w0 = card.gw, h0 = card.gh;
   const onMove = (ev) => {
-    const gw = Math.max(MIN_W, Math.min(COLS - card.gx, w0 + Math.round((ev.clientX - originX) / (cell + gap))));
-    const gh = Math.max(MIN_H, h0 + Math.round((ev.clientY - originY) / (cell + gap)));
+    const gw = Math.max(MIN_W, Math.min(COLS - card.gx, w0 + Math.round((ev.clientX - originX) / UI_ZOOM / (cell + gap))));
+    const gh = Math.max(MIN_H, h0 + Math.round((ev.clientY - originY) / UI_ZOOM / (cell + gap)));
     if (gw === card.gw && gh === card.gh) return;
     card.gw = gw; card.gh = gh;
+    node.classList.add('resizing');
     applyGrid(node, card);
     const area = gw * gh;
     node.classList.toggle('tiny', area <= 2);
@@ -1040,8 +1068,11 @@ function startResize(card, node, e) {
   const onUp = async () => {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
+    node.classList.remove('resizing');
     settle(card);
     applyGrid(node, card);
+    const bodyEl = node.querySelector('.card-body');
+    if (bodyEl) fitSubItems(card);
     await save();
     renderBoard();
   };
@@ -1064,7 +1095,9 @@ function renderBoard() {
       return hay.includes(filterQ);
     });
   }
-  list.forEach((card, idx) => board.appendChild(renderCard(card, idx)));
+  const rendered = [];
+  list.forEach((card, idx) => { const n = renderCard(card, idx); rendered.push([card, n]); board.appendChild(n); });
+  for (const [card, n] of rendered) layoutCardSub(card, n);
   const hint = $('#hint');
   if (hint) hint.textContent = filterQ ? `筛出 ${list.length} 张` : '';
 
@@ -1205,6 +1238,21 @@ function toggleGridGuide(on) {
   toast(next ? '网格参考线：开' : '网格参考线：关', 1600);
 }
 
+function setWinSize(w, h) {
+  if (!window.fishdeck || !window.fishdeck.setWindowSize) {
+    const inShell = /Electron/i.test(navigator.userAgent);
+    toast(inShell ? '窗口预设要重启一次桌面壳才生效' : '窗口大小只在桌面版能改，浏览器里请拖窗口', 3000);
+    return;
+  }
+  window.fishdeck.setWindowSize(w, h).then((r) => {
+    if (r && r.w) toast(`窗口 ${r.w}×${r.h}`, 1600);
+  }).catch(() => toast('改窗口失败', 2200));
+}
+function toggleFullscreen() {
+  if (!window.fishdeck || !window.fishdeck.toggleFullscreen) { toast('全屏只在桌面版可用', 2000); return; }
+  window.fishdeck.toggleFullscreen();
+}
+
 function boardBlankMenu() {
   const board = $('#board');
   board.addEventListener('contextmenu', (e) => {
@@ -1234,6 +1282,12 @@ function boardBlankMenu() {
       { label: '刷新页面', run: () => location.reload() },
       { label: '外观…', run: () => openLookPanel() },
       { label: '备份 / 还原…', run: () => openBackups() },
+      { sep: true },
+      { label: '窗口 1280×720（720p）', run: () => setWinSize(1280, 720) },
+      { label: '窗口 1440×900（900p）', run: () => setWinSize(1440, 900) },
+      { label: '窗口 1920×1080（1080p）', run: () => setWinSize(1920, 1080) },
+      { label: '窗口 3840×2160（4K，屏幕不够会被限制）', run: () => setWinSize(3840, 2160) },
+      { label: '全屏 / 退出全屏', run: () => toggleFullscreen() },
     ]);
   });
   if (localStorage.getItem('fishdeck.guide')) document.body.classList.add('grid-guide');
@@ -1244,36 +1298,133 @@ const WIDE_WIDGETS = new Set(['status', 'slider', 'form', 'text', 'log', 'shortc
 /* 纯按钮卡：只认 1×N / N×1 这种「一条」形状。
    槽位数 x = 长边；按钮数 == x 就把卡片标题并进按钮文字，== x-1 就留标题。 */
 const SUB_COLS = 12;    // 卡片内部网格列数
-const SUB_ROW = 26;     // 卡片内部网格行高（px）
+const SUB_ROW = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--unit')) || 26; // 卡内行高，读 style.css 的 --unit
+
+/* ---- 整窗倍率：窗口越小整体等比缩，0.7 封底；再小就保住格子、让页面出滚动条 ---- */
+const DESIGN_W = 1440, DESIGN_H = 900, ZOOM_MIN = 0.7, ZOOM_MAX = 1.2;
+let UI_ZOOM = 1;
+function applyUiZoom() {
+  const raw = Math.min(innerWidth / DESIGN_W, innerHeight / DESIGN_H);
+  UI_ZOOM = Math.round(Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, raw)) * 100) / 100;
+  document.body.style.zoom = String(UI_ZOOM);
+  // 到 0.7 还放不下：不再缩字，保住 20 列的格子尺寸，页面横向滚动
+  document.body.classList.toggle('zoom-floor', innerWidth < DESIGN_W * ZOOM_MIN - 0.5);
+}
+
+/* 收起/展开标题：坐标一起重置，避免老数据 gh=0 展开后永远不显示 */
+function setHeadShown(card, show) {
+  card.hideHead = !show;
+  if (!card.titleLayout) card.titleLayout = { gx: 0, gy: 0, gw: SUB_COLS, gh: show ? 1 : 0 };
+  card.titleLayout.gh = show ? 1 : 0;
+  if (show) { card.titleLayout.gx = 0; card.titleLayout.gy = 0; card.titleLayout.gw = SUB_COLS; }
+  clampSubLayout(card);
+}
 
 /* 给标题和每个控件补 gx/gy/gw/gh（只补一次，之后由拖动/拉伸改） */
 function ensureSubLayout(card) {
   const wide = (w) => WIDE_WIDGETS.has(w.type);
   if (!card.titleLayout) card.titleLayout = { gx: 0, gy: 0, gw: SUB_COLS, gh: card.hideHead ? 0 : 1 };
-  let row = card.titleLayout.gh > 0 ? card.titleLayout.gh : 0;
+  const placed = [];
+  const titleGh = !card.hideHead && card.titleLayout.gh > 0 ? card.titleLayout.gh : 0;
+  if (titleGh) placed.push({ gx: 0, gy: card.titleLayout.gy || 0, gw: SUB_COLS, gh: titleGh });
+  const hits = (r) => placed.some((o) => r.gx < o.gx + o.gw && r.gx + r.gw > o.gx && r.gy < o.gy + o.gh && r.gy + r.gh > o.gy);
+  const startRow = titleGh ? Math.max(...placed.map((o) => o.gy + o.gh)) : 0;
   for (const w of card.widgets || []) {
-    if (Number.isFinite(w.gx) && Number.isFinite(w.gy) && Number.isFinite(w.gw) && Number.isFinite(w.gh)) continue;
-    const narrow = (card.gw || 6) <= 1 || (card.gh || 3) <= 1;   // 一格宽/一格高的卡：控件一律整行，别留半边空
-    const gw = (wide(w) || narrow) ? SUB_COLS : Math.ceil(SUB_COLS / 2);
+    if (Number.isFinite(w.gx) && Number.isFinite(w.gy) && Number.isFinite(w.gw) && Number.isFinite(w.gh)) {
+      placed.push({ gx: w.gx, gy: w.gy, gw: w.gw, gh: w.gh });
+      continue;
+    }
+    const gw = wide(w) ? SUB_COLS : Math.ceil(SUB_COLS / 2);
     const gh = w.type === 'log' ? 3 : 1;
-    w.gx = 0; w.gy = row; w.gw = gw; w.gh = gh;
-    row += gh;
+    // 从标题下面往下找第一个放得下的空位：同一行右边放得下就并排，放不下才换行
+    let put = null;
+    for (let y = startRow; y < startRow + 400 && !put; y++) {
+      for (let x = 0; x + gw <= SUB_COLS; x++) {
+        const r = { gx: x, gy: y, gw, gh };
+        if (!hits(r)) { put = r; break; }
+      }
+    }
+    if (!put) put = { gx: 0, gy: startRow, gw, gh };
+    w.gx = put.gx; w.gy = put.gy; w.gw = put.gw; w.gh = put.gh;
+    placed.push(put);
   }
 }
 
-/* 把一个子卡摆到内部网格上 */
-function placeSub(node, r) {
-  node.style.position = 'absolute';
-  node.style.left = `calc(${(r.gx / SUB_COLS) * 100}% + 2px)`;
-  node.style.top = `${r.gy * SUB_ROW + 2}px`;
-  node.style.width = `calc(${(r.gw / SUB_COLS) * 100}% - 4px)`;
-  node.style.height = `${Math.max(1, r.gh) * SUB_ROW - 4}px`;
+/* 子卡几何：按卡片当前可用宽度折算；卡片改大小拖动过程中不重排，松手渲染时组件再等比跟随 */
+function fitFont(pxW) {
+  const v = 10 + (pxW - 100) / 55;
+  return Math.round(Math.max(10, Math.min(18, v)) * 2) / 2;
+}
+function fitTitleFont(pxW) {
+  const v = 12 + (pxW - 160) / 90;
+  return Math.round(Math.max(12, Math.min(22, v)) * 2) / 2;
+}
+function placePx(node, x, y, w, h, autoW, font) {
+  node.style.setProperty('--x', `${Math.round(x + 2)}px`);
+  node.style.setProperty('--y', `${Math.round(y + 2)}px`);
+  node.style.setProperty('--w', autoW ? 'auto' : `${Math.max(8, Math.round(w - 4))}px`);
+  // 标题的 CSS 写死了 width:auto，光给 --w 拉不动，这里直接把宽度落到 inline
+  node.style.width = autoW ? '' : `${Math.max(8, Math.round(w - 4))}px`;
+  node.style.setProperty('--h', `${Math.max(14, Math.round(h - 4))}px`);
+  node.style.setProperty('--fit', `${font || fitFont(w)}px`);
+}
+/* 拖动时的实时预览：网格坐标 → 像素，跟最终摆法同一套算法 */
+function placeRect(card, node, rect, availW) {
+  const unit = (availW > 20 ? availW : 320) / SUB_COLS;
+  const r = rect || {};
+  placePx(node, (r.gx || 0) * unit, (r.gy || 0) * SUB_ROW, (r.gw || 1) * unit, Math.max(1, r.gh) * SUB_ROW, false);
+}
+/* 摆一张卡里的所有子卡：宽度永远按当前卡宽折算，不横向溢出、也不换行堆叠 */
+function layoutCardSub(card, node) {
+  const body = node.querySelector('.card-body');
+  const items = node._subItems || [];
+  if (!body || !items.length) return;
+  const availW = body.clientWidth;
+  if (availW < 20) return;
+  const unit = availW / SUB_COLS;
+  const sorted = items.slice().sort((a, b) => ((a.rect.gy || 0) - (b.rect.gy || 0)) || ((a.rect.gx || 0) - (b.rect.gx || 0)));
+  for (const it of sorted) {
+    const r = it.rect || {};
+    const title = it.kind === 'title';
+    placePx(it.node, (r.gx || 0) * unit, (r.gy || 0) * SUB_ROW, (r.gw || 1) * unit, Math.max(1, r.gh) * SUB_ROW, title && !card.titleFreeW,
+      title ? fitTitleFont(availW) : undefined);
+  }
+  body.style.overflowX = 'hidden';
+  // 只差一点点（≤6px）就别冒出滚动条，那 2px 是行高除不尽留下的
+  body.style.overflowY = body.scrollHeight > body.clientHeight + 6 ? 'auto' : 'hidden';
+}
+
+/* 卡片改大小以后重排控件：横向夹回 12 列，压到别人就往下让，卡片不够高时由 body 滚动 */
+function clampSubLayout(card) {
+  const items = [];
+  if (card.titleLayout && !card.hideHead) items.push(card.titleLayout);
+  for (const w of card.widgets || []) items.push(w);
+  items.sort((a, b) => ((a.gy || 0) - (b.gy || 0)) || ((a.gx || 0) - (b.gx || 0)));
+  const placed = [];
+  const hits = (r) => placed.some((o) => r.gx < o.gx + o.gw && r.gx + r.gw > o.gx && r.gy < o.gy + o.gh && r.gy + r.gh > o.gy);
+  for (const it of items) {
+    it.gw = Math.max(1, Math.min(it.gw || SUB_COLS, SUB_COLS));
+    it.gh = Math.max(1, it.gh || 1);
+    it.gx = Math.max(0, Math.min(it.gx || 0, SUB_COLS - it.gw));
+    it.gy = Math.max(0, it.gy || 0);
+    let guard = 0;
+    while (hits(it) && guard++ < 200) it.gy += 1;
+    placed.push(it);
+  }
+}
+
+/* 改完尺寸调一次；返回有没有改动 */
+function fitSubItems(card) {
+  const snap = () => JSON.stringify([card.titleLayout, ...(card.widgets || [])].map((w) => w && [w.gx, w.gy, w.gw, w.gh]));
+  const before = snap();
+  clampSubLayout(card);
+  return before !== snap();
 }
 
 function subRows(card) {
   let max = 1;
   for (const w of card.widgets || []) max = Math.max(max, (w.gy || 0) + (w.gh || 1));
-  if (card.titleLayout && card.titleLayout.gh > 0) max = Math.max(max, card.titleLayout.gy + card.titleLayout.gh);
+  if (card.titleLayout && !card.hideHead) max = Math.max(max, card.titleLayout.gy + card.titleLayout.gh);
   return max;
 }
 
@@ -1378,10 +1529,20 @@ function widgetMenu(e, card, wi) {
 /* 子卡：拖动换位置、右下角手柄改大小（跟页面上的卡片同一套手感） */
 function attachSubItem(card, it, body) {
   const node = it.node;
+  if (it.synthetic) {   // 合并摆法生成的临时子卡：只给右键菜单，不给拖拽
+    node.addEventListener('contextmenu', (e) => {
+      if (!editing) return;
+      e.preventDefault(); e.stopPropagation();
+      widgetMenu(e, card, it.wi);
+    });
+    return;
+  }
   node.addEventListener('pointerdown', (e) => {
     if (!editing || e.button !== 0) return;
     const tag = String(e.target?.tagName || '').toLowerCase();
     if (['input', 'textarea', 'select', 'button'].includes(tag) && !e.target.classList.contains('subresize')) return;
+    e.preventDefault();    // 拖的时候别把文字选中
+    e.stopPropagation();   // 别让卡片也跟着拖
     startSubDrag(card, it, node, e, 'move');
   });
   node.addEventListener('click', (e) => {
@@ -1396,51 +1557,75 @@ function attachSubItem(card, it, body) {
   });
   if (editing) {
     node.classList.add('sub-editing');
-    const grip = el('div', 'subresize');
-    grip.title = '拖这里改大小';
-    grip.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      if (e.button !== 0) return;
-      startSubDrag(card, it, node, e, 'resize');
-    });
-    node.appendChild(grip);
+    for (const corner of ['tl', 'tr', 'bl', 'br']) {
+      const grip = el('div', `subresize ${corner}`);
+      grip.title = '拖这个角改大小';
+      grip.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        if (e.button !== 0) return;
+        startSubDrag(card, it, node, e, 'resize', corner);
+      });
+      node.appendChild(grip);
+    }
   }
 }
 
-function startSubDrag(card, it, node, e, mode) {
+function startSubDrag(card, it, node, e, mode, corner = 'br') {
   const body = node.parentElement;
   const br = body.getBoundingClientRect();
-  const cw = br.width / SUB_COLS;
+  const cw = (body.clientWidth || br.width) / SUB_COLS;
   const r0 = { ...it.rect };
   const x0 = e.clientX, y0 = e.clientY;
   let moved = false;
   const onMove = (ev) => {
-    const dx = ev.clientX - x0, dy = ev.clientY - y0;
+    const dx = (ev.clientX - x0) / UI_ZOOM, dy = (ev.clientY - y0) / UI_ZOOM;
     if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
     if (mode === 'move') {
-      it.rect.gx = Math.max(0, Math.min(SUB_COLS - r0.gw, Math.round((r0.gx * cw + dx) / cw)));
+      // 往右拖允许越过右边界：超了就自动缩窄（拖回来会恢复），至少留 3 列
+      const gx = Math.max(0, Math.min(SUB_COLS - 3, Math.round((r0.gx * cw + dx) / cw)));
+      it.rect.gx = gx;
+      it.rect.gw = Math.max(3, Math.min(r0.gw, SUB_COLS - gx));
       it.rect.gy = Math.max(0, Math.round((r0.gy * SUB_ROW + dy) / SUB_ROW));
     } else {
-      it.rect.gw = Math.max(1, Math.min(SUB_COLS - r0.gx, Math.round((r0.gw * cw + dx) / cw)));
-      it.rect.gh = Math.max(1, Math.round((r0.gh * SUB_ROW + dy) / SUB_ROW));
+      // 四角都能拉：拖哪个角，对角就是锚点
+      const dgx = Math.round(dx / cw), dgy = Math.round(dy / SUB_ROW);
+      const right = r0.gx + r0.gw, bottom = r0.gy + r0.gh;
+      if (corner.includes('l')) {
+        const gx = Math.max(0, Math.min(right - 1, r0.gx + dgx));
+        it.rect.gx = gx; it.rect.gw = right - gx;
+      } else {
+        it.rect.gw = Math.max(1, Math.min(SUB_COLS - r0.gx, r0.gw + dgx));
+      }
+      if (corner.includes('t')) {
+        const gy = Math.max(0, Math.min(bottom - 1, r0.gy + dgy));
+        it.rect.gy = gy; it.rect.gh = bottom - gy;
+      } else {
+        it.rect.gh = Math.max(1, r0.gh + dgy);
+      }
+      if (it.kind === 'title') card.titleFreeW = true;   // 手动拉过标题就固定宽度，不再跟着文字走
     }
-    placeSub(node, it.rect);
+    placeRect(card, node, it.rect, body.clientWidth);
   };
   const onUp = async () => {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
+    document.body.classList.remove('drag-lock');
     if (moved) suppressClickUntil = Date.now() + 400;
     if (moved) {
+      // 只有拖动换位置才做落点换位；拉伸只改大小，不换位
+      if (mode !== 'move') { clampSubLayout(card); await save(); renderBoard(); return; }
       // 拖到别人头上就换位
       const others = [];
       if (card.titleLayout && card.titleLayout !== it.rect && card.titleLayout.gh > 0) others.push(card.titleLayout);
       for (const w of card.widgets || []) if (w !== it.rect) others.push(w);
       const hit = others.find((o) => o.gx < it.rect.gx + it.rect.gw && o.gx + o.gw > it.rect.gx && o.gy < it.rect.gy + it.rect.gh && o.gy + o.gh > it.rect.gy);
       if (hit) { const t = { gx: hit.gx, gy: hit.gy }; hit.gx = r0.gx; hit.gy = r0.gy; it.rect.gx = t.gx; it.rect.gy = t.gy; }
+      clampSubLayout(card);
       await save();
     }
     renderBoard();
   };
+  document.body.classList.add('drag-lock');
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onUp);
 }
@@ -1471,7 +1656,12 @@ function startTitleDrag(card, head, e) {
 }
 
 function titleMenu(e, card) {
-  const setSpan = async (v) => { if (v) card.titleSpan = v; else delete card.titleSpan; await save(); renderBoard(); };
+  const setSpan = async (cols) => {
+    card.titleLayout = card.titleLayout || { gx: 0, gy: 0, gh: card.hideHead ? 0 : 1 };
+    if (cols) { card.titleLayout.gw = cols; card.titleFreeW = true; }
+    else { card.titleLayout.gw = SUB_COLS; delete card.titleFreeW; }
+    await save(); renderBoard();
+  };
   const move = async (d) => {
     const max = (card.widgets || []).length;
     card.titlePos = Math.max(0, Math.min(max, (card.titlePos || 0) + d));
@@ -1484,14 +1674,17 @@ function titleMenu(e, card) {
       card.title = t; await save(); renderBoard();
     } },
     { sep: true },
-    { label: `宽度：整行${!card.titleSpan || card.titleSpan === 'full' ? ' ✓' : ''}`, run: () => setSpan('full') },
-    { label: `宽度：三分之二${card.titleSpan === 'two-thirds' ? ' ✓' : ''}`, run: () => setSpan('two-thirds') },
-    { label: `宽度：半行${card.titleSpan === 'half' ? ' ✓' : ''}`, run: () => setSpan('half') },
-    { label: `宽度：三分之一${card.titleSpan === 'third' ? ' ✓' : ''}`, run: () => setSpan('third') },
+    { label: `宽度：跟着文字${!card.titleFreeW ? ' ✓' : ''}`, run: () => setSpan(0) },
+    { label: `宽度：整行${card.titleFreeW && (card.titleLayout?.gw || SUB_COLS) >= SUB_COLS ? ' ✓' : ''}`, run: () => setSpan(SUB_COLS) },
+    { label: `宽度：三分之二${card.titleFreeW && card.titleLayout?.gw === Math.round(SUB_COLS * 2 / 3) ? ' ✓' : ''}`, run: () => setSpan(Math.round(SUB_COLS * 2 / 3)) },
+    { label: `宽度：半行${card.titleFreeW && card.titleLayout?.gw === Math.ceil(SUB_COLS / 2) ? ' ✓' : ''}`, run: () => setSpan(Math.ceil(SUB_COLS / 2)) },
+    { label: `宽度：三分之一${card.titleFreeW && card.titleLayout?.gw === Math.round(SUB_COLS / 3) ? ' ✓' : ''}`, run: () => setSpan(Math.round(SUB_COLS / 3)) },
     { sep: true },
     { label: '往上挪', run: () => move(-1) },
     { label: '往下挪', run: () => move(1) },
-    { label: `${card.hideHead ? '展开标题' : '收起标题'}`, run: async () => { card.hideHead = !card.hideHead; await save(); renderBoard(); } },
+    { label: `${card.hideHead ? '展开标题' : '收起标题'}`, run: async () => { setHeadShown(card, card.hideHead); await save(); renderBoard(); } },
+    { sep: true },
+    { label: '卡片菜单…', run: () => cardMenu(e, card) },
   ]);
 }
 
@@ -1529,6 +1722,7 @@ function renderCard(card, idx) {
   if (card.kind !== 'shortcut' && !card.fill && wcount > 0 && wcount <= 2 && (card.gh || 0) <= 2) node.classList.add('sparse');
   applyGrid(node, card);
   node.draggable = false;
+  if (card.fs > 5) { node.style.setProperty('--fs-card', `${Math.round(card.fs)}px`); node.dataset.fs = ''; } else { node.removeAttribute('data-fs'); node.style.removeProperty('--fs-card'); }
 
   const wall = card.kind === 'shortcut' ? null : buttonWall(card);
   const merged = !!(wall && wall.merge);
@@ -1555,20 +1749,10 @@ function renderCard(card, idx) {
   }
 
   const tools = el('div', 'card-tools');   // 空壳：留着给状态灯插位，卡片上不再画 ＋⚙×
-  if (card.titleSpan) head.dataset.span = card.titleSpan;
   const titleCell = !!(wall && !merged && !editing);   // 细条卡里标题本来就占一格
   if (!merged) {
     head.dataset.item = 'title';
-    head.addEventListener('pointerdown', (e) => {
-      if (!editing || e.button !== 0) return;
-      const tag = String(e.target?.tagName || '').toLowerCase();
-      if (['input', 'textarea', 'select', 'button'].includes(tag)) return;
-      startTitleDrag(card, head, e);
-    });
-    head.addEventListener('contextmenu', (e) => {
-      if (!editing) return;
-      e.preventDefault(); e.stopPropagation(); titleMenu(e, card);
-    });
+    // 标题的拖动 / 右键菜单统一由 attachSubItem 接管，这里不再另绑（以前绑两份会双开）
   }
 
   if (card.kind === 'shortcut') {
@@ -1587,10 +1771,10 @@ function renderCard(card, idx) {
   }
 
   ensureSubLayout(card);
+  if (!(buttonWall(card) || {}).merge) clampSubLayout(card);   // 修老数据：合并过又拉开的卡，按钮会压在标题上
 
   const body = el('div', 'card-body');
   body.style.position = 'relative';
-  body.style.minHeight = `${subRows(card) * SUB_ROW}px`;
   body.addEventListener('contextmenu', (e) => {
     if (!editing) return;
     e.preventDefault();
@@ -1598,24 +1782,26 @@ function renderCard(card, idx) {
     addWidgetMenu(e, card);
   });
 
+  if (!card.hideHead && card.titleLayout && card.titleLayout.gh === 0) card.titleLayout.gh = 1;
   const items = [];
-  if (!merged && card.titleLayout.gh > 0) items.push({ kind: 'title', node: head, rect: card.titleLayout, wi: -1 });
+  if (!merged && !card.hideHead) items.push({ kind: 'title', node: head, rect: card.titleLayout, wi: -1 });
   (card.widgets || []).forEach((w, wi) => {
     const wrap = el('div', 'widget subitem');
     wrap.appendChild(renderWidget(card, w));
-    items.push({ kind: 'widget', node: wrap, rect: w, wi });
+    // 合并只是「临时摆法」：不改卡片数据里的坐标，卡片撑开成非细条后原样回来
+    items.push({ kind: 'widget', node: wrap, rect: merged ? { gx: 0, gy: 0, gw: SUB_COLS, gh: Math.max(1, w.gh || 1) } : w, wi, synthetic: merged });
   });
   if (merged) {
     let row = 0;
     for (const it of items) { it.rect.gy = row; it.rect.gx = 0; it.rect.gw = SUB_COLS; row += Math.max(1, it.rect.gh); }
   }
   for (const it of items) {
-    placeSub(it.node, it.rect);
     it.node.dataset.item = it.kind;
     if (it.kind === 'widget') it.node.dataset.wi = String(it.wi);
     attachSubItem(card, it, body);
     body.appendChild(it.node);
   }
+  node._subItems = items;
   if (merged) {
     for (const b of body.querySelectorAll('button')) {
       const t = (b.textContent || '').trim();
@@ -1669,8 +1855,11 @@ function renderCard(card, idx) {
 
   // 拖动 = 换格子位置；右下角把手 = 改大小
   head.style.cursor = 'grab';
-  head.addEventListener('pointerdown', (e) => { head.style.cursor = 'grabbing'; startMove(card, node, e); });
-  if (merged || card.hideHead) node.addEventListener('pointerdown', (e) => startLongPressDrag(card, node, e));
+  head.addEventListener('pointerdown', (e) => { if (editing) return; head.style.cursor = 'grabbing'; startMove(card, node, e); });
+  if (merged || card.hideHead) node.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button, input, select, textarea, a, label, .widget, .resize')) return;
+    startLongPressDrag(card, node, e);
+  });
   head.addEventListener('pointerup', () => { head.style.cursor = 'grab'; });
   const grip = el('div', 'resize');
   grip.title = '拖动改大小';
@@ -1907,9 +2096,27 @@ function toggleWidget(card, w) {
 function buttonEl(card, label, run, opt = {}) {
   const b = el('button', opt.primary ? 'primary' : (opt.danger ? 'danger' : ''), label);
   b.onclick = async () => {
+    if (run && run.kind === 'open' && !String(run.target || '').trim()) {
+      toast('这个按钮没填「打开什么」：右键卡片 → 编辑，在「打开什么」里填网址或路径', 4200);
+      return;
+    }
     if (opt.confirm && !confirm(`确定「${label}」？`)) return;
     b.disabled = true;
-    try { await doRun(card, run, opt.values || {}, label, { resultMode: opt.resultMode }); } finally { b.disabled = false; }
+    const startedAt = Date.now();
+    const paint = () => {
+      const sec = Math.floor((Date.now() - startedAt) / 1000);
+      b.textContent = '';
+      b.append(el('span', 'btn-spin'), document.createTextNode(sec >= 5 ? `等待中…（${sec}s）` : '等待中…'));
+    };
+    paint();
+    const ticker = setInterval(paint, 1000);
+    try {
+      await doRun(card, run, opt.values || {}, label, { resultMode: opt.resultMode });
+    } finally {
+      clearInterval(ticker);
+      b.textContent = label;
+      b.disabled = false;
+    }
   };
   return b;
 }
@@ -2035,6 +2242,19 @@ function logWidget(card, w) {
 
 /* ---------------- 执行 ---------------- */
 
+/* 超时后回来问终态：服务端把每次运行的最后结果留在 /api/runs/<runId> */
+async function pollRun(runId, totalMs = 10 * 60 * 1000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < totalMs) {
+    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      const s = await api.get(`/api/runs/${encodeURIComponent(runId)}`);
+      if (s && s.status && s.status !== 'running') return s;
+    } catch { /* 记录还没落或服务重启，再等一轮 */ }
+  }
+  return null;
+}
+
 async function doRun(card, spec, values, label, opts = {}) {
   if (!spec) return;
   if (spec.danger === true && opts.confirmed !== true) {
@@ -2049,7 +2269,13 @@ async function doRun(card, spec, values, label, opts = {}) {
   try {
     const body = { cardId: card.id, label, run: spec, values };
     if (opts.confirmed) body.confirm = true;
-    const r = await api.send('/api/run', 'POST', body);
+    let r = await api.send('/api/run', 'POST', body);
+    if (r && r.exitCode === -2 && r.runId) {
+      toast(`「${label || card.title}」还在后台跑，等它结束…`, 3000);
+      const done = await pollRun(r.runId);
+      if (done) r = { ok: done.ok, exitCode: done.exitCode, ms: done.ms, stdout: done.tail || '', stderr: '' };
+      else toast('等太久了，去卡片台日志里看结果', 4000);
+    }
     const lastLine = ((r.stdout || '').trim().split('\n').map((s) => s.trim()).filter(Boolean).slice(-1)[0]) || '';
     const txt = r.ok ? `✓ ${lastLine || label || ''}　${r.ms}ms` : `✗ exit=${r.exitCode} ${(r.stderr || r.stdout || '').trim().split('\n').slice(-1)[0] || ''}`;
     const full = String(r.stdout || r.stderr || '').replace(/\r\n/g, '\n').trim();
@@ -2172,11 +2398,38 @@ document.addEventListener('keydown', (e) => {
 window.__fd_undo = undoLayout;
 
 /* 跨页/落页统一入口：先找空位再改 page，避免两张叠一起 */
+/** 先给目标页里没有坐标的卡片排好位，跳过 skipId */
+function layoutPage(pageId, skipId) {
+  const list = cfg.cards.filter((c) => c.page === pageId && c.id !== skipId);
+  const used = new Set();
+  const cells = (gx, gy, gw, gh) => {
+    const out = [];
+    for (let x = gx; x < gx + gw; x += 1) for (let y = gy; y < gy + gh; y += 1) out.push(`${x},${y}`);
+    return out;
+  };
+  for (const c of list) { const s = spanOf(c); c.gw = s.gw; c.gh = s.gh; }
+  for (const c of list) if (Number.isInteger(c.gx) && Number.isInteger(c.gy)) cells(c.gx, c.gy, c.gw, c.gh).forEach((k) => used.add(k));
+  for (const c of list) {
+    if (Number.isInteger(c.gx) && Number.isInteger(c.gy)) continue;
+    let placed = false;
+    for (let gy = 0; gy < 120 && !placed; gy += 1) {
+      for (let gx = 0; gx + c.gw <= COLS; gx += 1) {
+        const cs = cells(gx, gy, c.gw, c.gh);
+        if (cs.every((k) => !used.has(k))) { c.gx = gx; c.gy = gy; cs.forEach((k) => used.add(k)); placed = true; break; }
+      }
+    }
+    if (!placed) { c.gx = 0; c.gy = 0; }
+  }
+}
+
 async function moveCardToPage(card, page) {
   const target = cfg.pages.find((p) => p.id === page);
   if (!target) return null;
   pushUndo();
-  const spot = findFreeSpot(page, card.gw || 2, card.gh || 2, card.gx || 0, 0);
+  layoutPage(page, card.id);
+  const sz = spanOf(card);
+  card.gw = sz.gw; card.gh = sz.gh;
+  const spot = findFreeSpot(page, card.gw, card.gh, card.gx || 0, 0);
   card.page = page; card.gx = spot.gx; card.gy = spot.gy;
   await save(); renderBoard();
   toast(`已移到「${target.title}」第 ${spot.gy + 1} 行`, 2500);
@@ -2185,7 +2438,10 @@ async function moveCardToPage(card, page) {
 
 function findFreeSpot(page, gw, gh, wantGx, wantGy) {
   const taken = cfg.cards.filter((c) => c.page === page);
-  const free = (gx, gy) => !taken.some((c) => !(gx + gw <= c.gx || c.gx + c.gw <= gx || gy + gh <= c.gy || c.gy + c.gh <= gy));
+  const free = (gx, gy) => !taken.some((c) => {
+    if (!Number.isInteger(c.gx) || !Number.isInteger(c.gy)) return false;
+    return !(gx + gw <= c.gx || c.gx + c.gw <= gx || gy + gh <= c.gy || c.gy + c.gh <= gy);
+  });
   let gx = Math.max(0, Math.min(COLS - gw, wantGx));
   let gy = Math.max(0, wantGy);
   for (let i = 0; i < 80 && !free(gx, gy); i += 1) gy += 1;
@@ -2260,6 +2516,9 @@ function cardMenu(e, card) {
     run: async () => {
       card.gw = p.gw; card.gh = p.gh; card.size = p.gw >= 12 ? 'f' : p.gw >= 8 ? 'l' : p.gw >= 5 ? 'm' : 's';
       settle(card);
+      const node = document.querySelector(`#board .card[data-id="${card.id}"]`);
+      if (node) applyGrid(node, card);
+      fitSubItems(card);
       await save(); renderBoard();
     },
   }));
@@ -2289,7 +2548,7 @@ function cardMenu(e, card) {
       await save(); renderBoard();
     } },
     { label: `标题：${card.hideHead ? '已收起（点展开）' : '显示中（点收起，小格子省地方）'}`, run: async () => {
-      card.hideHead = !card.hideHead;
+      setHeadShown(card, card.hideHead);
       await save(); renderBoard();
     } },
     { label: `结果显示：${card.resultMode === 'popup' ? '弹窗（点切换）' : '卡片内（点切换）'}`, run: async () => {
@@ -2386,11 +2645,19 @@ function addWidgetMenu(e, card) {
     run: async () => {
       card.widgets = card.widgets || [];
       card.widgets.push(defaultWidget(t));
+      ensureSubLayout(card);   // 新控件先算好格子，别把没坐标的控件写进盘
       await save(); renderBoard();
       openCardEditor(card);
     },
   }));
-  openMenu(e, [{ label: '加控件（先加模板，再改 JSON）', run: () => {} }, { sep: true }, ...types]);
+  openMenu(e, [
+    { label: '加控件（先加模板，再改 JSON）', run: () => {} },
+    { sep: true },
+    ...types,
+    { sep: true },
+    // 标题收起以后卡片头上没有能右键的地方，这里给一个稳的入口
+    { label: '卡片菜单…', run: () => cardMenu(e, card) },
+  ]);
 }
 
 /* ---------------- 卡片文件 ---------------- */
@@ -2470,20 +2737,6 @@ let widgetReader = null;
 
 let widgetAfterSave = null;
 async function openWidgetEditor(card, widget, after) {
-  if (widget.type === 'shortcuts') {
-    const txt = await askText('快捷方式列表（JSON 数组，字段 name / target / args / show）', JSON.stringify(widget.items || [], null, 2));
-    if (txt === null) return;
-    try {
-      const arr = JSON.parse(txt);
-      if (!Array.isArray(arr)) throw new Error('要是数组');
-      widget.items = arr;
-    } catch (e) {
-      toast(`没存：${e.message}`, 4000);
-      return;
-    }
-    save().then(() => { if (after) after(); renderBoard(); });
-    return;
-  }
   widgetTarget = { cardId: card.id, index: (card.widgets || []).indexOf(widget) };
   widgetAfterSave = after || null;
   const { el: form, read } = buildWidgetForm(widget);
@@ -2555,8 +2808,12 @@ function openCardEditor(card) {
   const overlay = el('div', 'modal');
   const box = el('div', 'modal-box wide');
   const head = el('div', 'modal-head');
+  const discard = async () => {
+    overlay.remove();
+    try { const fresh = await api.get('/api/config'); if (fresh && fresh.cards) { Object.assign(cfg, fresh); renderBoard(); } } catch { /* 拉不回来就按内存里的 */ }
+  };
   const x = el('button', 'ghost', '×');
-  x.onclick = () => overlay.remove();
+  x.onclick = () => discard();
   head.append(el('strong', '', `卡片：${card.title}`), x);
 
   const body = el('div', 'card-editor');
@@ -2572,13 +2829,11 @@ function openCardEditor(card) {
   descIn.placeholder = '一句话说明这张卡干什么（会进功能清单）';
   descIn.value = card.desc || '';
 
-  const sizeIn = el('select');
-  for (const [v, t] of [['s', '小 S'], ['m', '中 M'], ['l', '大 L'], ['f', '满行 F']]) {
-    const o = el('option', '', t);
-    o.value = v;
-    if ((card.size || 'm') === v) o.selected = true;
-    sizeIn.appendChild(o);
-  }
+  const fsin = el('input');
+  fsin.type = 'number'; fsin.min = '8'; fsin.max = '60'; fsin.step = '1';
+  fsin.placeholder = '留空 = 跟着卡片大小自动';
+  fsin.style.width = '150px';
+  if (card.fs) fsin.value = String(card.fs);
 
   const pageIn = el('select');
   for (const p of cfg.pages) {
@@ -2588,7 +2843,7 @@ function openCardEditor(card) {
     pageIn.appendChild(o);
   }
 
-  body.append(row('标题', titleIn), row('说明', descIn), row('尺寸', sizeIn), row('页面', pageIn));
+  body.append(row('标题', titleIn), row('说明', descIn), row('页面', pageIn), row('字号（px）', fsin));
 
   const listTitle = el('div', 'hint', '控件（从上到下就是卡片里的顺序；点 ✎ 改细节）');
   const list = el('div', 'wlist');
@@ -2629,6 +2884,7 @@ function openCardEditor(card) {
   };
 
   body.append(listTitle, list, addBtn, err);
+  // 控件列表里的改动都在内存里，取消时由 discard() 统一拉回磁盘版本
 
   const foot = el('div', 'modal-foot');
   const advanced = el('button', 'ghost', '高级（JSON）');
@@ -2637,14 +2893,16 @@ function openCardEditor(card) {
     openJsonEditor(card);
   };
   const cancel = el('button', 'ghost', '取消');
-  cancel.onclick = () => overlay.remove();
+  cancel.onclick = () => discard();
   const saveBtn = el('button', 'primary', '保存');
   saveBtn.onclick = async () => {
     try {
       card.title = titleIn.value.trim() || card.title;
       card.desc = descIn.value.trim();
-      card.size = sizeIn.value;
       card.page = pageIn.value;
+      const fsv = Number(fsin.value);
+      card.fs = fsv >= 8 && fsv <= 60 ? Math.round(fsv) : undefined;
+      ensureSubLayout(card);   // 编辑器里加的新控件同样先算格子
       await save();
       overlay.remove();
       renderBoard();
@@ -2664,7 +2922,7 @@ function openJsonEditor(card) {
   editingCard = card;
   $('#modal-title').textContent = `编辑卡片：${card.title}`;
   $('#modal-text').value = JSON.stringify({ title: card.title, desc: card.desc || '', size: card.size, page: card.page, widgets: card.widgets }, null, 2);
-  $('#modal-msg').textContent = '改完点保存；标题/尺寸/页面这些常用项也能在卡片右键里改';
+  $('#modal-msg').textContent = '改完点保存；标题/说明/页面这些常用项也能在卡片右键里改';
   $('#modal').classList.remove('hidden');
 }
 $('#modal-close').onclick = $('#modal-cancel').onclick = () => $('#modal').classList.add('hidden');
@@ -2672,7 +2930,7 @@ $('#modal-save').onclick = async () => {
   try {
     const obj = JSON.parse($('#modal-text').value);
     const idx = cfg.cards.findIndex((c) => c.id === editingCard.id);
-    cfg.cards[idx] = { ...cfg.cards[idx], title: obj.title, size: obj.size, page: obj.page || cfg.cards[idx].page, widgets: obj.widgets };
+    cfg.cards[idx] = { ...cfg.cards[idx], title: obj.title, desc: obj.desc ?? cfg.cards[idx].desc, size: obj.size, page: obj.page || cfg.cards[idx].page, widgets: obj.widgets };
     await save();
     $('#modal').classList.add('hidden');
     renderBoard();
@@ -2717,6 +2975,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { $('#modal').classList.add('hidden'); $('#files-modal').classList.add('hidden'); $('#form-modal').classList.add('hidden'); closeMenu(); }
 });
 
+applyUiZoom();
 load()
   .then(() => {
     // 深链：#hist=<卡片 id> 直接打开那张卡的执行历史

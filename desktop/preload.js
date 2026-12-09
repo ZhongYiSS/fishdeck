@@ -9,6 +9,13 @@ contextBridge.exposeInMainWorld('fishdeck', {
   pathForFile(file) {
     try { return webUtils.getPathForFile(file) || ''; } catch { return ''; }
   },
+  // 窗口尺寸预设 / 全屏：只在桌面壳里有；浏览器模式下这两个函数不存在
+  async setWindowSize(w, h) {
+    try { return await ipcRenderer.invoke('fishdeck:win-size', { w, h }); } catch { return null; }
+  },
+  async toggleFullscreen() {
+    try { return await ipcRenderer.invoke('fishdeck:win-fullscreen'); } catch { return false; }
+  },
   // 让界面能弹系统的「选文件 / 选文件夹」窗口；浏览器模式下这个函数不存在
   async pickFile(opts = {}) {
     try {
