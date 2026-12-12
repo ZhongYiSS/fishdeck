@@ -16,6 +16,17 @@ contextBridge.exposeInMainWorld('fishdeck', {
   async toggleFullscreen() {
     try { return await ipcRenderer.invoke('fishdeck:win-fullscreen'); } catch { return false; }
   },
+  // 跑完提醒：桌面壳弹系统通知；浏览器模式下这个函数不存在
+  async notify(title, body) {
+    try { return await ipcRenderer.invoke('fishdeck:notify', { title, body }); } catch { return false; }
+  },
+  // 开机自启（静默到托盘）：读/写 HKCU 登录启动项
+  async autostartGet() {
+    try { return await ipcRenderer.invoke('fishdeck:autostart-get'); } catch { return false; }
+  },
+  async autostartSet(on) {
+    try { return await ipcRenderer.invoke('fishdeck:autostart-set', !!on); } catch { return false; }
+  },
   // 让界面能弹系统的「选文件 / 选文件夹」窗口；浏览器模式下这个函数不存在
   async pickFile(opts = {}) {
     try {

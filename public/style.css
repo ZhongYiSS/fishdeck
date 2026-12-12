@@ -772,3 +772,22 @@ body.fit-font .card-title { font-size: var(--fs-card, var(--fit, calc(14px * var
 /* 整窗倍率到 0.7 封底后：不再缩格子，保住 20 列宽度，窗口不够就横向滚动（视口外的格子藏在滚动里） */
 body.zoom-floor #board { min-width: 1392px; }
 body.zoom-floor { overflow-x: auto; }
+
+/* 搜索命中其他页时，顶栏下方给一排跳转入口 */
+.search-other {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 6px 18px; border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+  font-size: calc(12px * var(--fs-scale, 1));
+}
+.search-other.hidden { display: none; }
+.search-other button { padding: 2px 10px; font-size: inherit; }
+
+/* 结果弹窗：最近 N 条（并发时不再互相顶掉） */
+.result-log { max-height: 58vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 4px 2px; }
+.result-item { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; background: rgba(255,255,255,.02); }
+.result-item.bad { border-color: #b4534b; }
+.result-item .rhead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+.result-item .rtitle { font-weight: 600; }
+.result-item .rmeta { margin-left: auto; font-size: 12px; opacity: .7; white-space: nowrap; }
+.result-item pre { margin: 0; max-height: 180px; overflow: auto; white-space: pre-wrap; font-size: 12px; line-height: 1.5; }

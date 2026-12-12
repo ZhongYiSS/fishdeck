@@ -80,6 +80,7 @@ async function writeFileAtomic(target, content) {
 
 const RUNNING = new Map(); // runId -> {child, startedAt}
 const RUN_HISTORY = new Map(); // runId -> 终态；超时的动作之后能回来查
+const ACTIVE_RUNS = new Map(); // runId -> { cardId, label, startedAt }：页面刷新后靠它恢复「运行中」
 const RUN_HISTORY_MAX = 200;
 
 function rememberRun(entry) {
@@ -629,7 +630,7 @@ const server = http.createServer(async (req, res) => {
 
     if (url.pathname === '/api/version' && req.method === 'GET') {
       const mtime = (f) => { try { return fs.statSync(path.join(PUBLIC_DIR, f)).mtimeMs; } catch { return 0; } };
-      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-09b', app: mtime('app.js'), css: mtime('style.css') });
+      return sendJson(res, 200, { name: 'fishdeck', version: '2026-12-13a', app: mtime('app.js'), css: mtime('style.css') });
     }
 
     if (url.pathname === '/api/icon' && req.method === 'GET') {
@@ -751,6 +752,11 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, file });
     }
 
+    if (url.pathname === '/api/running' && req.method === 'GET') {
+      const runs = [...ACTIVE_RUNS.entries()].map(([runId, m]) => ({ runId, ...m }));
+      return sendJson(res, 200, { ok: true, runs });
+    }
+
     if (url.pathname.startsWith('/api/runs/') && req.method === 'GET') {
       const id = decodeURIComponent(url.pathname.slice('/api/runs/'.length));
       const hit = RUN_HISTORY.get(id);
@@ -783,6 +789,8 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 409, { ok: false, error: '这个动作标了 danger，需要带 "confirm": true 才会执行', command: preview });
       }
       const started = runAction(spec, ctx);
+      ACTIVE_RUNS.set(started.runId, { cardId: body.cardId || '', label: (picked && picked.label) || body.label || '', startedAt: Date.now() });
+      started.result.finally(() => ACTIVE_RUNS.delete(started.runId));
       const timeoutMs = Number(spec?.timeout || 180_000) + 5000;
       const r = await Promise.race([
         started.result,

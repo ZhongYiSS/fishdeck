@@ -16,3 +16,6 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# 验收套件的临时现场（每次跑会重建）
+test/acceptance/.tmp/

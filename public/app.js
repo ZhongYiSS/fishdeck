@@ -16,9 +16,11 @@ import { buildWidgetForm } from './editor.js';
 let cfg = { pages: [], cards: [] };
 let pageId = null;
 let filterQ = '';
-const BUILD = '2026-12-09b';   // 改前端就换一下，方便一眼确认加载的是哪版
+const BUILD = '2026-12-13a';   // 改前端就换一下，方便一眼确认加载的是哪版
 document.documentElement.dataset.build = BUILD;
 if (document.title === '卡片台') document.title = '卡片台 · ' + BUILD;
+const verBadge = document.getElementById('ver-badge');
+if (verBadge) { verBadge.textContent = BUILD; verBadge.title = '构建 ' + BUILD; }
 
 /* 控件「记得上次填的值」：按 卡片 id + 控件序号 存 localStorage */
 function wkey(card, w) { return `fishdeck.vals.${card.id}.${(card.widgets || []).indexOf(w)}`; }
@@ -36,7 +38,12 @@ function forgetWidgetVals(card, w) {
 }
 let editing = false;
 const pollers = new Map(); // widgetKey -> timer
-const results = new Map(); // cardId -> {text, ok, at}
+const results = new Map();
+
+// 并发：同一张卡一次只跑一个动作，全局最多同时 4 个（/api/run 本身并行，这里只是防手滑和防刷屏）
+const MAX_CONCURRENT = 4;
+const inFlight = new Map();     // runKey -> { cardId, label, at }（同一张卡的不同按钮可并行）
+const resultLog = [];           // 结果弹窗的列表，最新在前 // cardId -> {text, ok, at}
 let dragId = null;
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -77,6 +84,7 @@ async function load() {
   if (!pageId || !cfg.pages.some((p) => p.id === pageId)) pageId = cfg.pages[0].id;
   renderTabs();
   renderBoard();
+  restoreRunning();
 }
 
 let saving = false, savingAgain = false;
@@ -713,6 +721,24 @@ function openLookPanel() {
   fitBox.checked = look.fit !== false;
   fitBox.onchange = () => { look.fit = fitBox.checked; save(); };
 
+  // 开机自启：只有桌面壳能改（写 HKCU 的登录启动项）；浏览器模式下禁用
+  const autoBox = el('input');
+  autoBox.type = 'checkbox';
+  autoBox.title = '开机时静默启动到托盘';
+  const shellBridge = window.fishdeck;
+  if (shellBridge && typeof shellBridge.autostartGet === 'function') {
+    shellBridge.autostartGet().then((v) => { autoBox.checked = !!v; }).catch(() => {});
+    autoBox.onchange = async () => {
+      try {
+        const r = await shellBridge.autostartSet(autoBox.checked);
+        if (typeof r === 'boolean') autoBox.checked = r;
+      } catch { autoBox.checked = !autoBox.checked; }
+    };
+  } else {
+    autoBox.disabled = true;
+    autoBox.title = '浏览器模式不能改开机启动，请用桌面版';
+  }
+
   body.append(
     row('字号（%）', fsIn),
     row('字体', fontSel),
@@ -720,6 +746,7 @@ function openLookPanel() {
     row('圆角', radiusSel),
     row('阴影', shadowSel),
     row('主题', themeSel),
+    row('开机自启（静默到托盘）', autoBox),
     row('字号跟随控件大小', fitBox),
     row('卡片不透明', (() => { const w = el('div'); w.style.display = 'flex'; w.style.gap = '10px'; w.style.alignItems = 'center'; w.append(alpha, alphaTxt); return w; })()),
     row('背景变暗', (() => { const w = el('div'); w.style.display = 'flex'; w.style.gap = '10px'; w.style.alignItems = 'center'; w.append(dim, dimTxt); return w; })()),
@@ -746,6 +773,10 @@ $('#btn-look').onclick = () => openLookPanel();
   box.addEventListener('input', () => { filterQ = box.value.trim().toLowerCase(); renderBoard(); });
   box.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { box.value = ''; filterQ = ''; renderBoard(); box.blur(); }
+    if (e.key === 'Enter' && filterQ) {
+      const other = (cfg.cards || []).find((c) => c.page !== pageId && matchCard(c));
+      if (other) { pageId = other.page; localStorage.setItem('fishdeck.page', other.page); renderTabs(); renderBoard(); }
+    }
   });
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'f') {
@@ -880,6 +911,34 @@ async function openBackups() {
 
 function cardsOfPage() {
   return cfg.cards.filter((c) => c.page === pageId);
+}
+
+/* 搜索：卡名 / 控件标签 / 按钮文字；跨页时给出其他页的入口 */
+function matchCard(card) {
+  const hay = `${card.title || ''} ${(card.widgets || []).map((w) => `${w.label || ''} ${w.type || ''} ${(w.items || []).map((i) => i.label || '').join(' ')}`).join(' ')}`.toLowerCase();
+  return hay.includes(filterQ);
+}
+
+function pageTitle(id) {
+  const p = (cfg.pages || []).find((x) => x.id === id);
+  return p ? (p.title || p.name || '未命名') : '?';
+}
+
+/* 其他页命中的卡片按页归组，渲染成「→ 页名（N）」入口 */
+function renderSearchOther(others) {
+  const bar = $('#search-other');
+  if (!bar) return;
+  bar.innerHTML = '';
+  if (!filterQ || !others.length) { bar.classList.add('hidden'); return; }
+  const byPage = new Map();
+  others.forEach((c) => { const id = c.page; byPage.set(id, (byPage.get(id) || 0) + 1); });
+  bar.classList.remove('hidden');
+  bar.appendChild(el('span', 'hint', `其他页还有 ${others.length} 张：`));
+  for (const [id, n] of byPage) {
+    const b = el('button', 'ghost', `${pageTitle(id)}（${n}）`);
+    b.onclick = () => { pageId = id; localStorage.setItem('fishdeck.page', id); renderTabs(); renderBoard(); };
+    bar.appendChild(b);
+  }
 }
 
 /* ---------------- 网格布局 ---------------- */
@@ -1090,14 +1149,15 @@ function renderBoard() {
   board.style.gridAutoRows = `${cell}px`;
   let list = cardsOfPage();
   if (filterQ) {
-    list = list.filter((card) => {
-      const hay = `${card.title || ''} ${(card.widgets || []).map((w) => `${w.label || ''} ${w.type || ''} ${(w.items || []).map((i) => i.label || '').join(' ')}`).join(' ')}`.toLowerCase();
-      return hay.includes(filterQ);
-    });
+    list = list.filter(matchCard);
+    renderSearchOther((cfg.cards || []).filter((c) => c.page !== pageId && matchCard(c)));
+  } else {
+    renderSearchOther([]);
   }
   const rendered = [];
   list.forEach((card, idx) => { const n = renderCard(card, idx); rendered.push([card, n]); board.appendChild(n); });
   for (const [card, n] of rendered) layoutCardSub(card, n);
+  for (const cid of new Set([...inFlight.values()].map((v) => v.cardId))) paintRunning(cid);
   const hint = $('#hint');
   if (hint) hint.textContent = filterQ ? `筛出 ${list.length} 张` : '';
 
@@ -1121,8 +1181,8 @@ function makeTemplate(kind) {
       {
         type: 'toggle', onLabel: '已启动', offLabel: '已停止', confirm: true, interval: 3,
         probe: { kind: 'port', port: 8080 },
-        on: { kind: 'ps', script: 'D:\\AI\\小管家\\OliveTin\\scripts\\draw.ps1', args: ['-Action', 'start'], timeout: 180000 },
-        off: { kind: 'ps', script: 'D:\\AI\\小管家\\OliveTin\\scripts\\draw.ps1', args: ['-Action', 'stop'] },
+        on: { kind: 'ps', script: 'scripts\\example-status.ps1', args: ['-Action', 'hello'], timeout: 30000 },
+        off: { kind: 'ps', script: 'scripts\\example-status.ps1', args: ['-Action', 'greet'] },
       },
     ];
   }
@@ -2255,6 +2315,19 @@ async function pollRun(runId, totalMs = 10 * 60 * 1000) {
   return null;
 }
 
+/* 跑完提醒：≥5 秒或失败，且人不在窗口前才弹系统通知（浏览器模式下没有桥，静默跳过） */
+function notifyDone(card, label, ok, ms, exitCode) {
+  try {
+    if (ok && !(ms >= 5000)) return;
+    if (!document.hidden && document.hasFocus()) return;
+    const bridge = window.fishdeck;
+    if (!bridge || typeof bridge.notify !== 'function') return;
+    const title = ok ? '✓ 跑完了' : '✗ 跑失败了';
+    const body = `${card.title || ''}${label ? ' · ' + label : ''}　${(ms / 1000).toFixed(1)}s${ok ? '' : '　exit=' + exitCode}`;
+    bridge.notify(title, body);
+  } catch { /* 提醒失败不影响执行 */ }
+}
+
 async function doRun(card, spec, values, label, opts = {}) {
   if (!spec) return;
   if (spec.danger === true && opts.confirmed !== true) {
@@ -2264,50 +2337,89 @@ async function doRun(card, spec, values, label, opts = {}) {
     if (!confirm(`⚠ ${label || card.title}\n\n会执行：${what || '(未写明)'}\n\n确定？`)) return;
     opts = { ...opts, confirmed: true };
   }
-  toast(`运行中：${label || card.title}`);
-  markRunning(card.id, `运行中：${label || card.title}`);
+
+  const __key = runKey(card, label, spec);
+  const __same = [...inFlight.values()].some((v) => v.cardId === card.id && v.label === (label || card.title));
+  if (!opts.retried && (inFlight.has(__key) || __same)) {
+    toast(`「${card.title}」的「${label || '这个动作'}」还在跑，等它结束再点`, 2500);
+    return;
+  }
+  if (!opts.retried && inFlight.size >= MAX_CONCURRENT) {
+    toast(`同时最多 ${MAX_CONCURRENT} 个动作在跑，等一个跑完再点`, 3000);
+    return;
+  }
+  inFlight.set(__key, { cardId: card.id, label: label || card.title, at: Date.now() });
+  let __handedOff = false;
+  const t0 = Date.now();
   try {
-    const body = { cardId: card.id, label, run: spec, values };
-    if (opts.confirmed) body.confirm = true;
-    let r = await api.send('/api/run', 'POST', body);
-    if (r && r.exitCode === -2 && r.runId) {
-      toast(`「${label || card.title}」还在后台跑，等它结束…`, 3000);
-      const done = await pollRun(r.runId);
-      if (done) r = { ok: done.ok, exitCode: done.exitCode, ms: done.ms, stdout: done.tail || '', stderr: '' };
-      else toast('等太久了，去卡片台日志里看结果', 4000);
-    }
-    const lastLine = ((r.stdout || '').trim().split('\n').map((s) => s.trim()).filter(Boolean).slice(-1)[0]) || '';
-    const txt = r.ok ? `✓ ${lastLine || label || ''}　${r.ms}ms` : `✗ exit=${r.exitCode} ${(r.stderr || r.stdout || '').trim().split('\n').slice(-1)[0] || ''}`;
-    const full = String(r.stdout || r.stderr || '').replace(/\r\n/g, '\n').trim();
-    results.set(card.id, { text: txt, ok: r.ok, at: Date.now(), out: full });
-    const runMode = opts.resultMode || card.resultMode || 'inline';
-    card.lastResult = { ok: !!r.ok, exitCode: r.exitCode, ms: r.ms, label: label || '', at: Date.now(), popup: runMode === 'popup' };
-    try { await api.send('/api/config', 'PUT', cfg); } catch { /* 存不上不影响这次执行 */ }
-    if (runMode === 'popup') {
-      openResultModal(card, { text: full || '(没有输出)', ms: r.ms, ok: r.ok, exitCode: r.exitCode, label });
-      toast(`${r.ok ? '✓' : '✗'} ${label || card.title} · ${r.ms}ms`, 2000);
-    } else {
-      toast(txt, 4000);
-    }
-    renderBoard();
-  } catch (e) {
-    if (/confirm/i.test(e.message) && !opts.retried) {
-      if (confirm(`服务端要求确认：\n\n${e.message}\n\n按确认重跑？`)) {
-        return doRun(card, spec, values, label, { ...opts, confirmed: true, retried: true });
+    toast(`运行中：${label || card.title}`);
+    paintRunning(card.id);
+    try {
+      const body = { cardId: card.id, label, run: spec, values };
+      if (opts.confirmed) body.confirm = true;
+      let r = await api.send('/api/run', 'POST', body);
+      if (r && r.exitCode === -2 && r.runId) {
+        toast(`「${label || card.title}」还在后台跑，等它结束…`, 3000);
+        const done = await pollRun(r.runId);
+        if (done) r = { ok: done.ok, exitCode: done.exitCode, ms: done.ms, stdout: done.tail || '', stderr: '' };
+        else toast('等太久了，去卡片台日志里看结果', 4000);
       }
+      const lastLine = ((r.stdout || '').trim().split('\n').map((s) => s.trim()).filter(Boolean).slice(-1)[0]) || '';
+      const txt = r.ok ? `✓ ${lastLine || label || ''}　${r.ms}ms` : `✗ exit=${r.exitCode} ${(r.stderr || r.stdout || '').trim().split('\n').slice(-1)[0] || ''}`;
+      const full = String(r.stdout || r.stderr || '').replace(/\r\n/g, '\n').trim();
+      results.set(card.id, { text: txt, ok: r.ok, at: Date.now(), out: full });
+      const runMode = opts.resultMode || card.resultMode || 'inline';
+      card.lastResult = { ok: !!r.ok, exitCode: r.exitCode, ms: r.ms, label: label || '', at: Date.now(), popup: runMode === 'popup' };
+      try { await api.send('/api/config', 'PUT', cfg); } catch { /* 存不上不影响这次执行 */ }
+      if (runMode === 'popup') {
+        openResultModal(card, { text: full || '(没有输出)', ms: r.ms, ok: r.ok, exitCode: r.exitCode, label });
+        toast(`${r.ok ? '✓' : '✗'} ${label || card.title} · ${r.ms}ms`, 2000);
+      } else {
+        toast(txt, 4000);
+      }
+      notifyDone(card, label, !!r.ok, Number(r.ms) || (Date.now() - t0), r.exitCode);
+      renderBoard();
+    } catch (e) {
+      if (/confirm/i.test(e.message) && !opts.retried) {
+        if (confirm(`服务端要求确认：\n\n${e.message}\n\n按确认重跑？`)) {
+          __handedOff = true;
+          clearRunning(__key);
+          return doRun(card, spec, values, label, { ...opts, confirmed: true, retried: true });
+        }
+      }
+      results.set(card.id, { text: `✗ ${e.message}`, ok: false, at: Date.now() });
+      card.lastResult = { ok: false, exitCode: -1, ms: 0, label: label || '', at: Date.now(), error: e.message };
+      notifyDone(card, label, false, Date.now() - t0, -1);
+      renderBoard();
     }
-    results.set(card.id, { text: `✗ ${e.message}`, ok: false, at: Date.now() });
-    card.lastResult = { ok: false, exitCode: -1, ms: 0, label: label || '', at: Date.now(), error: e.message };
-    renderBoard();
+  } finally {
+    if (!__handedOff) clearRunning(__key);
+  }
+}
+
+function renderResultLog() {
+  const box = $('#result-log');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const e of resultLog.slice(0, 20)) {
+    const item = el('div', `result-item${e.ok ? '' : ' bad'}`);
+    const head = el('div', 'rhead');
+    head.append(el('span', 'rtitle', e.title));
+    head.append(el('span', 'rmeta', `${new Date(e.at).toLocaleTimeString()}${e.ms != null ? ' · ' + e.ms + 'ms' : ''}${e.ok ? '' : ' · 失败'}`));
+    item.append(head, el('pre', '', e.text || ''));
+    box.appendChild(item);
   }
 }
 
 function openResultModal(card, data) {
   const res = data || results.get(card.id) || null;
-  const text = res && (res.text || res.out) ? String(res.text || res.out)
+  const text = data && data.text ? String(data.text)
+    : res && (res.out || res.text) ? String(res.out || res.text)
     : '(这次会话里没有输出记录，可以点「执行历史」看以前的)';
-  $('#result-title').textContent = `${card.title}${res && res.ms != null ? ' · ' + res.ms + 'ms' : ''}`;
-  $('#result-text').textContent = text;
+  resultLog.unshift({ title: card.title, at: Date.now(), ms: res && res.ms, ok: !(res && res.ok === false), text });
+  if (resultLog.length > 20) resultLog.length = 20;
+  $('#result-title').textContent = `执行结果 · 最近 ${resultLog.length} 条`;
+  renderResultLog();
   $('#result-modal').classList.remove('hidden');
   $('#result-hist').onclick = () => { $('#result-modal').classList.add('hidden'); openCardHistory(card); };
   const close = () => $('#result-modal').classList.add('hidden');
@@ -2462,6 +2574,77 @@ function markRunning(cardId, text) {
     node.appendChild(foot);
   }
   foot.textContent = text;
+}
+
+function clearRunning(key) {
+  const info = inFlight.get(key);
+  inFlight.delete(key);
+  if (info) paintRunning(info.cardId);
+}
+
+function paintRunning(cardId) {
+  const labels = [...inFlight.values()].filter((v) => v.cardId === cardId).map((v) => v.label);
+  const node = document.querySelector(`.card[data-id="${cardId}"]`);
+  if (!node) return;
+  if (!labels.length) {
+    node.classList.remove('running');
+    const old = node.querySelector('.runbar');
+    if (old) old.remove();
+    return;
+  }
+  markRunning(cardId, `运行中：${labels.join('、')}`);
+}
+
+let runningWatch = null;
+let runningWatchFails = 0;
+
+/* 页面刷新后从服务端把「正在跑」接回来：/api/running 列的是还没结束的动作 */
+async function restoreRunning() {
+  let runs;
+  try {
+    const r = await api.get('/api/running');
+    runs = (r && r.runs) || [];
+    runningWatchFails = 0;
+  } catch { return; }
+  let added = false;
+  for (const it of runs) {
+    if (!it || !it.cardId) continue;
+    const key = 'srv:' + it.runId;
+    if (inFlight.has(key)) continue;
+    if ([...inFlight.values()].some((v) => v.cardId === it.cardId && v.label === it.label)) continue;
+    inFlight.set(key, { cardId: it.cardId, label: it.label || '动作', at: it.startedAt || Date.now() });
+    added = true;
+  }
+  if (added) renderBoard();
+  else for (const cid of new Set([...inFlight.values()].map((v) => v.cardId))) paintRunning(cid);
+  if ([...inFlight.keys()].some((k) => k.startsWith('srv:'))) startRunningWatch();
+}
+
+function startRunningWatch() {
+  if (runningWatch) return;
+  runningWatch = setInterval(async () => {
+    const keys = [...inFlight.keys()].filter((k) => k.startsWith('srv:'));
+    if (!keys.length) { clearInterval(runningWatch); runningWatch = null; return; }
+    let runs;
+    try {
+      const r = await api.get('/api/running');
+      runs = (r && r.runs) || [];
+      runningWatchFails = 0;
+    } catch {
+      runningWatchFails += 1;
+      if (runningWatchFails < 3) return;
+      runs = [];
+    }
+    const alive = new Set(runs.map((x) => 'srv:' + x.runId));
+    for (const k of keys) if (!alive.has(k)) clearRunning(k);
+    if (![...inFlight.keys()].some((k) => k.startsWith('srv:'))) { clearInterval(runningWatch); runningWatch = null; }
+  }, 2500);
+}
+
+function runKey(card, label, spec) {
+  const s = spec || {};
+  const target = s.script || s.cmd || s.line || s.target || s.url || '';
+  return `${card.id}\u0000${label || ''}\u0000${s.kind || ''}\u0000${target}`;
 }
 
 function stopPollers() {

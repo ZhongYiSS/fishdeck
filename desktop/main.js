@@ -4,14 +4,14 @@
 // 什么时候别用：调试前端时用 node server.mjs + 浏览器更方便。
 // 常见坑：packaged 版没有独立 node，跑服务要用 ELECTRON_RUN_AS_NODE=1 复用 electron 本体；
 //         服务已在跑时不要重复起（先探 7788）；退出时要顺手把子进程收掉。
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, ipcMain, screen, Notification } = require('electron');
 const path = require('path');
 const http = require('http');
 const { spawn } = require('child_process');
 
 const URL = 'http://127.0.0.1:7788/';
 const PORT = 7788;
-const DECK_DIR = process.env.FISHDECK_DIR || path.join(__dirname, '..');
+const DECK_DIR = process.env.FISHDECK_DIR || 'D:\\AI\\小管家\\卡片台';
 
 // 显卡兼容兜底：设 FISHDECK_NO_GPU=1 就关硬件加速（渲染进程反复崩时用）
 if (process.env.FISHDECK_NO_GPU === '1') app.disableHardwareAcceleration();
@@ -20,6 +20,10 @@ let win = null;
 let tray = null;
 let serverChild = null;
 let quitting = false;
+
+// 开机自启带 --minimized：静默起服务、只留托盘，不弹窗
+const START_HIDDEN = process.argv.includes('--minimized');
+app.setAppUserModelId('com.zhongyiss.fishdeck');
 
 function ping() {
   return new Promise((resolve) => {
@@ -32,7 +36,7 @@ function ping() {
   });
 }
 
-const SERVER_VERSION = '2026-12-09b';
+const SERVER_VERSION = '2026-12-13a';
 
 // 只有设了 FISHDECK_DEBUG_PORT 才开远程调试端口（给自动化验收/CDP 用；平时不开）
 if (process.env.FISHDECK_DEBUG_PORT) {
@@ -203,7 +207,27 @@ function trayIcon() {
   return img.isEmpty() ? nativeImage.createEmpty() : img.resize({ width: 16, height: 16 });
 }
 
+/* 开机自启：写 HKCU 登录启动项；开发态把 app 路径也带上，打包后只带 --minimized */
+function loginArgs() {
+  return app.isPackaged ? ['--minimized'] : [app.getAppPath(), '--minimized'];
+}
+function autostartEnabled() {
+  try { return app.getLoginItemSettings({ args: loginArgs() }).openAtLogin; } catch { return false; }
+}
+function setAutostart(on) {
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: loginArgs() });
+    const now = autostartEnabled();
+    deskLog('[autostart] ' + (on ? 'on' : 'off') + ' -> ' + now);
+    return now;
+  } catch (e) {
+    deskLog('[autostart] fail ' + e.message);
+    return false;
+  }
+}
+
 function buildTray() {
+  if (tray) { try { tray.destroy(); } catch {} tray = null; }
   tray = new Tray(trayIcon());
   tray.setToolTip('卡片台');
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -212,6 +236,8 @@ function buildTray() {
     { type: 'separator' },
     { label: '重启服务', click: async () => { stopServer(); await new Promise((r) => setTimeout(r, 600)); await ensureServer(); if (alive()) win.reload(); } },
     { label: '在浏览器里打开', click: () => shell.openExternal(URL) },
+    { type: 'separator' },
+    { label: '开机自启（静默到托盘）', type: 'checkbox', checked: autostartEnabled(), click: (it) => { setAutostart(it.checked); buildTray(); } },
     { type: 'separator' },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -235,6 +261,21 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { showWin(); });
   app.whenReady().then(async () => {
+    ipcMain.handle('fishdeck:notify', (_e, { title, body } = {}) => {
+      try {
+        if (!Notification.isSupported()) return false;
+        const n = new Notification({
+          title: String(title || '卡片台'),
+          body: String(body || ''),
+          icon: path.join(__dirname, 'icon.png'),
+        });
+        n.on('click', () => showWin());
+        n.show();
+        return true;
+      } catch (e) { deskLog('[notify] ' + e.message); return false; }
+    });
+    ipcMain.handle('fishdeck:autostart-get', () => autostartEnabled());
+    ipcMain.handle('fishdeck:autostart-set', (_e, on) => setAutostart(!!on));
     ipcMain.handle('fishdeck:win-size', (_e, { w, h } = {}) => {
       if (!win) return null;
       const wa = screen.getPrimaryDisplay().workAreaSize;
@@ -261,7 +302,8 @@ if (!gotLock) {
     const ok = await ensureServer();
     if (!ok) dialog.showErrorBox('服务没起来', '7788 没有响应，检查 server.mjs 是否报错。');
     buildTray();
-    createWindow();
+    if (START_HIDDEN) deskLog('[win] start hidden (--minimized)');
+    else createWindow();
   });
   app.on('window-all-closed', () => { /* 关窗不退出，留在托盘 */ });
   app.on('before-quit', () => { quitting = true; stopServer(); });

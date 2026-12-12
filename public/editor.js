@@ -24,7 +24,7 @@ const setPath = (obj, path, value) => {
 };
 
 const RUN_KINDS = [
-  ['ps', 'PowerShell 脚本'], ['py', 'Python 脚本'], ['exe', '程序'], ['cmd', '命令行'], ['http', 'HTTP 请求'],
+  ['open', '打开网址或文件'], ['ps', 'PowerShell 脚本'], ['py', 'Python 脚本'], ['exe', '程序'], ['cmd', '命令行'], ['http', 'HTTP 请求'],
 ];
 
 /** 每种控件只列它用得上的字段 */
@@ -34,7 +34,7 @@ const SCHEMA = {
     { path: 'probe.kind', label: '探测方式', type: 'select', options: [['port', '端口'], ['http', '网址'], ['proc', '进程'], ['file', '文件']] },
     { path: 'probe.port', label: '端口', type: 'number', hint: '探测=端口时填' },
     { path: 'probe.url', label: '网址', type: 'text', hint: '探测=网址时填，如 http://127.0.0.1:8188/' },
-    { path: 'probe.image', label: '进程名', type: 'text', hint: '探测=进程时填，如 OliveTin.exe' },
+    { path: 'probe.image', label: '进程名', type: 'text', hint: '探测=进程时填，如 notepad.exe' },
     { path: 'probe.path', label: '文件路', type: 'text', hint: '探测=文件时填' },
     { path: 'interval', label: '刷新秒', type: 'number', hint: '默认 5 秒' },
   ],
@@ -157,11 +157,14 @@ export function buildWidgetForm(widget, { runKinds = RUN_KINDS } = {}) {
         if ((getPath(w, `${f.path}.kind`) || 'cmd') === k) o.selected = true;
         kind.appendChild(o);
       }
+      const target = el('input'); target.type = 'text';
+      target.placeholder = '网址（http://127.0.0.1:8188/）或 文件/文件夹绝对路径；可用 {{value}}';
+      target.value = getPath(w, `${f.path}.target`) || '';
       const script = el('input'); script.type = 'text'; script.placeholder = '脚本绝对路径（ps/py）'; script.value = getPath(w, `${f.path}.script`) || '';
       const cmd = el('input'); cmd.type = 'text'; cmd.placeholder = '程序名或完整路径（exe）'; cmd.value = getPath(w, `${f.path}.cmd`) || '';
       const line = el('input'); line.type = 'text'; line.placeholder = '命令行（cmd）'; line.value = getPath(w, `${f.path}.line`) || '';
       const args = el('input'); args.type = 'text'; args.placeholder = '参数，空格分开；可用 {{value}}'; args.value = argList(getPath(w, `${f.path}.args`));
-      const timeout = el('input'); timeout.type = 'number'; timeout.placeholder = '超时毫秒'; timeout.value = getPath(w, `${f.path}.timeout`) || '';
+      const timeout = el('input'); timeout.type = 'number'; timeout.placeholder = '超时毫秒（留空默认）'; timeout.value = getPath(w, `${f.path}.timeout`) || '';
       const method = el('select');
       for (const m of ['GET', 'POST', 'PUT', 'DELETE']) {
         const o = el('option', '', m); o.value = m;
@@ -170,21 +173,46 @@ export function buildWidgetForm(widget, { runKinds = RUN_KINDS } = {}) {
       }
       const url = el('input'); url.type = 'text'; url.placeholder = 'http://127.0.0.1:8188/prompt'; url.value = getPath(w, `${f.path}.url`) || '';
       const bodyIn = el('textarea'); bodyIn.rows = 3; bodyIn.placeholder = '请求体（JSON），可用 {{字段}} 占位'; bodyIn.value = getPath(w, `${f.path}.body`) || '';
-      const mkRow = (label, input) => {
+      // 每行只在自己的动作类型下显示，免得一堆空框不知道填哪个
+      const mkRow = (label, input, when) => {
         const row = el('div', 'wrow');
+        row.dataset.when = when || '*';
         row.append(el('span', 'label', label), input);
         return row;
       };
-      fs.append(
-        mkRow('类型', kind), mkRow('脚本', script), mkRow('程序', cmd), mkRow('命令', line),
-        mkRow('参数', args), mkRow('超时', timeout),
-        mkRow('HTTP 方法', method), mkRow('网址', url), mkRow('请求体', bodyIn),
-        el('div', 'hint', '脚本/程序/命令行 与 HTTP 三选一，按「类型」取用。'),
-      );
+      const rows = [
+        mkRow('类型', kind, '*'),
+        mkRow('打开什么', target, 'open'),
+        mkRow('脚本', script, 'ps py'),
+        mkRow('程序', cmd, 'exe'),
+        mkRow('命令', line, 'cmd'),
+        mkRow('参数', args, 'ps py exe'),
+        mkRow('网址', url, 'http'),
+        mkRow('HTTP 方法', method, 'http'),
+        mkRow('请求体', bodyIn, 'http'),
+        mkRow('超时', timeout, '*'),
+      ];
+      fs.append(...rows);
+      fs.appendChild(el('div', 'hint', '「打开网址或文件」最常用于开网页、开文件夹、开程序；命令行/脚本/HTTP 按「类型」取用。'));
+      const syncRows = () => {
+        const k = kind.value;
+        for (const r of rows) {
+          const when = r.dataset.when || '*';
+          r.style.display = (when === '*' || when.split(' ').includes(k)) ? '' : 'none';
+        }
+      };
+      kind.onchange = syncRows;
+      syncRows();
 
       form.appendChild(fs);
       fs.dataset.kind = f.path;
       fs._read = () => {
+        if (kind.value === 'open') {
+          const spec = { kind: 'open' };
+          if (target.value.trim()) spec.target = target.value.trim();
+          if (timeout.value) spec.timeout = Number(timeout.value);
+          return spec;
+        }
         if (kind.value === 'http') {
           const spec = { kind: 'http', method: method.value, url: url.value.trim() };
           if (bodyIn.value.trim()) spec.body = bodyIn.value.trim();
@@ -314,11 +342,79 @@ function buildItemsEditor(w) {
   return box;
 }
 
+/** 快捷方式：一行一条，只填名字/地址/参数，不用碰 JSON */
+function buildShortcutEditor(w) {
+  const box = el('div', 'items');
+  const items = Array.isArray(w.items) ? w.items : (w.items = []);
+  const redraw = () => {
+    box.textContent = '';
+    items.forEach((it, i) => {
+      const row = el('div', 'itemrow');
+      const name = el('input');
+      name.type = 'text';
+      name.placeholder = '名字（卡片上显示的）';
+      name.value = it.name || '';
+      name.oninput = () => { it.name = name.value; };
+
+      const tgt = el('input');
+      tgt.type = 'text';
+      tgt.placeholder = '网址 / 文件 / 文件夹 / 程序';
+      tgt.value = it.target || '';
+      tgt.oninput = () => { it.target = tgt.value.trim(); };
+
+      const args = el('input');
+      args.type = 'text';
+      args.placeholder = '参数（可留空）';
+      args.value = Array.isArray(it.args) ? it.args.join(' ') : '';
+      args.oninput = () => {
+        const v = args.value.trim();
+        if (v) it.args = v.match(/"[^"]*"|\S+/g).map((s) => s.replace(/^"|"$/g, ''));
+        else delete it.args;
+      };
+
+      const show = el('label', 'mini');
+      const cb = el('input');
+      cb.type = 'checkbox';
+      cb.checked = it.show !== false;
+      cb.onchange = () => { if (cb.checked) delete it.show; else it.show = false; };
+      show.append(cb, el('span', '', '显示窗口'));
+      row.append(name, tgt, args, show);
+
+      if (window.fishdeck && window.fishdeck.pickFile) {
+        const browse = el('button', 'ghost', '…');
+        browse.title = '选文件或文件夹';
+        browse.onclick = async () => {
+          const picked = await window.fishdeck.pickFile({});
+          const first = Array.isArray(picked) ? picked[0] : picked;
+          if (!first) return;
+          tgt.value = first;
+          it.target = first;
+        };
+        row.appendChild(browse);
+      }
+
+      const up = el('button', 'ghost', '↑');
+      up.title = '上移';
+      up.onclick = () => { if (i > 0) { items.splice(i - 1, 0, items.splice(i, 1)[0]); redraw(); } };
+      const del = el('button', 'ghost', '✕');
+      del.title = '删掉这条';
+      del.onclick = () => { items.splice(i, 1); redraw(); };
+      row.append(up, del);
+      box.appendChild(row);
+    });
+    const add = el('button', 'ghost', '＋ 加一个快捷方式');
+    add.onclick = () => { items.push({ name: '新快捷方式', target: '' }); redraw(); };
+    box.appendChild(add);
+  };
+  redraw();
+  return box;
+}
+
   if (w.type === 'buttons') form.appendChild(buildItemsEditor(w));
+  if (w.type === 'shortcuts') form.appendChild(buildShortcutEditor(w));
 
   // 通用字段：所有控件都能设「占几格」和「结果在哪显示」
   const common = [
-    { path: 'span', label: '宽度', type: 'select', options: [['', '自动'], ['half', '占半行'], ['third', '占三分之一'], ['full', '独占一行']] },
     { path: 'resultMode', label: '结果显示', type: 'select', options: [['', '跟卡片走'], ['inline', '卡片内'], ['popup', '弹窗']] },
   ];
   for (const f of common) {
