@@ -1,33 +1,46 @@
 # FishDeck · 卡片台
 
-把本机上那些「要开一个窗口、敲一条命令、等它起没起来」的小事，收进一页卡片里。
+把常开的脚本、服务和网页，收进一块本地卡片面板。
 
-一张卡＝一个脚本、任务或视图：状态灯、开关、滑杆、表单、日志、多步任务、产物、网页取景都在里面；20 列网格自由排版，可以拖、可以调大小、可以多页。整个东西只有一个 `server.mjs` + 几个静态文件，**核心零依赖**，只用 Node 自带的 http 模块。
+**Windows 便携版，解压即用，不用装 Node。** 一张卡可以是状态灯、一键动作、多步任务、产物列表或网页视图；20 列网格自由拖动、缩放、多页，所有约定都写在本机的一个 JSON 里。
 
-A local, card-based launcher for Windows. Cards for scripts, multi-step tasks, artifacts, status probes, web views and more. No build step, no runtime dependencies.
+[![latest release](https://img.shields.io/github/v/release/ZhongYiSS/fishdeck)](https://github.com/ZhongYiSS/fishdeck/releases/latest)
+[![license](https://img.shields.io/github/license/ZhongYiSS/fishdeck)](LICENSE)
+
+## 下载
+
+**[Windows 便携版 v0.3.0（zip，约 138 MB）](https://github.com/ZhongYiSS/fishdeck/releases/download/v0.3.0/fishdeck-0.3.0-portable-win64.zip)** · [全部版本与更新说明](https://github.com/ZhongYiSS/fishdeck/releases)
+
+1. 解压到任意目录；
+2. 双击 `卡片台.exe`，窗口自动打开并常驻托盘；
+3. 不用另外安装 Node.js 或浏览器，Electron 运行时已经打包；
+4. 首次打开自带默认卡片（3 页 12 张）；数据都存在 `app\data\`，整个文件夹可以搬走。
 
 ![screenshot](docs/screenshot.png)
 
-## 它解决什么
+## 能做什么
 
-- 一堆 `.bat` / `.ps1` 散在各处，双击窗口闪一下就没了，也不知道到底起没起来；
-- 服务要盯端口，却得开终端敲 `netstat`；
-- 想给某个工具加个「音量」「画质」参数，就得再写一层界面。
+- **状态面板**：定时探测端口 / HTTP / 进程 / 文件 / Windows 服务 / 脚本，状态灯一眼看清；
+- **一键动作**：按钮、开关、滑杆、输入框、表单，可绑 PowerShell / Python / exe / cmd / HTTP；支持定时、误操作确认和并发执行；
+- **多步任务**：步骤可暂停接管、继续、跳过、重试、临时加一步；步骤产物（文件 / 文本 / 链接）可预览、保存、传给下一步；
+- **网页与视图**：网页标签页、整页缩放、可视化框选取景、独立窗口；文本 / 图片 / 视频通用视图；
+- **开箱自带 12 张默认卡片、3 页**：开始、功能演示、工具；卡片和参数都能在界面里拖拽编辑；
+- **本地优先**：核心只用 Node 标准库，零第三方依赖；服务只监听 `127.0.0.1`，数据和配置都在本机 `data/`。
 
-FishDeck 的做法：**卡片就是配置文件**。执行什么、探测哪个端口、有几个参数，全写在 `data/cards.json` 里，界面上拖一拖就能改。
+A local, card-based launcher for Windows. Cards for scripts, multi-step tasks, artifacts, status probes and embedded web views. The portable release is extract-and-run (Electron runtime bundled, no Node install required).
 
-## 快速开始
+## 从源码运行
 
-1. 装 [Node.js](https://nodejs.org/) **20 或更新**（开发时用 24）；
+1. 装 [Node.js](https://nodejs.org/) **20 或更新**；
 2. 下载仓库，双击 `启动.bat`（等价于 `node server.mjs`）；
 3. 浏览器打开 <http://127.0.0.1:7788>；
-4. 仓库自带 `data/cards.json`（12 张默认卡片，3 页），开箱即可看示例；也可以把它删掉/覆盖成 `examples/cards.example.json`，或直接在页面上右键「添加卡片」。
+4. 仓库自带 `data/cards.json`（12 张默认卡片，3 页）；也可以覆盖成 `examples/cards.example.json`，或在页面上右键「添加卡片」。
 
 > 只绑 `127.0.0.1`，不对外。想改端口：`set FISH_DECK_PORT=8899` 再启动。
 
-### 桌面壳（可选）
+### 桌面壳（从源码）
 
-想有个托盘图标、关窗只收进托盘，而不是开浏览器：
+想自己起 Electron 桌面包（托盘、独立窗口、桌面通知）：
 
 ```bat
 cd desktop
@@ -35,7 +48,7 @@ npm install
 npm start
 ```
 
-桌面壳是 Electron（MIT）。打包 exe 需要自己接 electron-builder，仓库里没有放打包产物。
+发布页的便携包已经包含 Electron 运行时和 `app\`；源码仓库里不放 138 MB 的二进制，直接从 [Releases](https://github.com/ZhongYiSS/fishdeck/releases/latest) 下载即可。
 
 ## 卡片能放什么
 
