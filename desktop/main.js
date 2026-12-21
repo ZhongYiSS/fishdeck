@@ -4,19 +4,22 @@
 // 什么时候别用：调试前端时用 node server.mjs + 浏览器更方便。
 // 常见坑：packaged 版没有独立 node，跑服务要用 ELECTRON_RUN_AS_NODE=1 复用 electron 本体；
 //         服务已在跑时不要重复起（先探 7788）；退出时要顺手把子进程收掉。
-const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, ipcMain, screen, Notification } = require('electron');
+const { app, BrowserWindow, Tray, Menu, shell, nativeImage, dialog, ipcMain, screen, Notification, session } = require('electron');
 const path = require('path');
 const http = require('http');
+const fs = require('fs');
 const { spawn } = require('child_process');
 
 const URL = 'http://127.0.0.1:7788/';
 const PORT = 7788;
-const DECK_DIR = process.env.FISHDECK_DIR || 'D:\\AI\\小管家\\卡片台';
+const APP_DIR = path.join(path.dirname(process.execPath), 'app');
+const DECK_DIR = process.env.FISHDECK_DIR || (app.isPackaged && fs.existsSync(path.join(APP_DIR, 'server.mjs')) ? APP_DIR : path.join(__dirname, '..'));
 
 // 显卡兼容兜底：设 FISHDECK_NO_GPU=1 就关硬件加速（渲染进程反复崩时用）
 if (process.env.FISHDECK_NO_GPU === '1') app.disableHardwareAcceleration();
 
 let win = null;
+const webWindows = new Set();
 let tray = null;
 let serverChild = null;
 let quitting = false;
@@ -36,7 +39,7 @@ function ping() {
   });
 }
 
-const SERVER_VERSION = '2026-12-13a';
+const SERVER_VERSION = '2026-12-21e';
 
 // 只有设了 FISHDECK_DEBUG_PORT 才开远程调试端口（给自动化验收/CDP 用；平时不开）
 if (process.env.FISHDECK_DEBUG_PORT) {
@@ -125,6 +128,55 @@ function alive() {
   return win && !win.isDestroyed();
 }
 
+function httpUrlOf(raw) {
+  try {
+    const u = new globalThis.URL(String(raw || ''));
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? u.toString() : '';
+  } catch { return ''; }
+}
+
+// 独立网页窗口：和主窗口共用默认 session（同 profile，第三方站点的登录态能保留）
+function createWebWindow(rawUrl, parent) {
+  const url = httpUrlOf(rawUrl);
+  if (!url) return false;
+  deskLog('[web-window] open ' + url);
+  const ww = new BrowserWindow({
+    width: 1180,
+    height: 820,
+    minWidth: 520,
+    minHeight: 380,
+    parent: parent || undefined,
+    autoHideMenuBar: true,
+    backgroundColor: '#ffffff',
+    title: '网页',
+    icon: path.join(__dirname, 'icon.png'),
+    webPreferences: {
+      contextIsolation: true, nodeIntegration: false, spellcheck: false, sandbox: true,
+    },
+  });
+  webWindows.add(ww);
+  ww.on('closed', () => webWindows.delete(ww));
+  ww.webContents.setWindowOpenHandler(({ url: next }) => {
+    const n = httpUrlOf(next);
+    if (n) { createWebWindow(n, ww); return { action: 'deny' }; }
+    if (/^(about:blank|blob:|data:)/i.test(String(next || ''))) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          autoHideMenuBar: true,
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+        },
+      };
+    }
+    return { action: 'deny' };
+  });
+  ww.webContents.on('will-navigate', (ev, next) => {
+    if (!httpUrlOf(next) && !/^(about:blank|blob:|data:)/i.test(String(next || ''))) ev.preventDefault();
+  });
+  ww.loadURL(url).catch((e) => deskLog('[web-window] load fail ' + e.message));
+  return true;
+}
+
 /* 统一入口：窗口没了就重建，还在就显示（tray/菜单/二次启动都走这里） */
 function showWin() {
   if (!alive()) { win = null; return createWindow(); }
@@ -153,6 +205,25 @@ function createWindow() {
     },
   });
   win.loadURL(URL);
+  // 主窗口里的网页卡片 target=_blank / window.open：不弹系统新窗口，交给渲染层在卡片里开标签
+  win.webContents.setWindowOpenHandler(({ url: next, disposition }) => {
+    const n = httpUrlOf(next);
+    if (n) {
+      deskLog('[web-popup] ' + n);
+      if (alive()) win.webContents.send('fishdeck:web-popup', { url: n, disposition: disposition || '' });
+      return { action: 'deny' };
+    }
+    if (/^(about:blank|blob:|data:)/i.test(String(next || ''))) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          autoHideMenuBar: true,
+          webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+        },
+      };
+    }
+    return { action: 'deny' };
+  });
   win.on('minimize', () => deskLog('[win] minimize'));
   win.on('close', (e) => {
     if (!quitting) { e.preventDefault(); win.hide(); deskLog('[win] close -> hide'); }
@@ -261,6 +332,35 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { showWin(); });
   app.whenReady().then(async () => {
+    session.defaultSession.on('will-download', (_ev, item) => {
+      try {
+        const name = item.getFilename() || 'artifact.bin';
+        item.setSaveDialogOptions({
+          title: '保存产物',
+          defaultPath: path.join(app.getPath('downloads'), name),
+        });
+      } catch { /* ignore */ }
+      item.once('done', (_e, state) => {
+        let saved = '';
+        try { saved = item.getSavePath() || ''; } catch { /* ignore */ }
+        deskLog(`[download] ${state} ${saved || item.getURL()}`);
+        if (state === 'completed' && saved && Notification.isSupported()) {
+          try {
+            const n = new Notification({
+              title: '✓ 产物已保存',
+              body: path.basename(saved),
+              icon: path.join(__dirname, 'icon.png'),
+            });
+            n.on('click', () => shell.showItemInFolder(saved));
+            n.show();
+          } catch { /* ignore */ }
+        }
+      });
+    });
+    ipcMain.handle('fishdeck:open-web-window', (_e, rawUrl) => {
+      deskLog('[web-window] ipc ' + String(rawUrl || ''));
+      return createWebWindow(rawUrl, alive() ? win : undefined);
+    });
     ipcMain.handle('fishdeck:notify', (_e, { title, body } = {}) => {
       try {
         if (!Notification.isSupported()) return false;
@@ -298,6 +398,15 @@ if (!gotLock) {
       const r = await dialog.showOpenDialog({ properties: props });
       if (r.canceled) return [];
       return r.filePaths || [];
+    });
+    ipcMain.handle('fishdeck:save', async (_e, opts = {}) => {
+      const r = await dialog.showSaveDialog({
+        title: opts.title || '保存',
+        defaultPath: opts.defaultPath || undefined,
+        filters: Array.isArray(opts.filters) ? opts.filters : undefined,
+      });
+      if (r.canceled || !r.filePath) return { canceled: true, path: '' };
+      return { canceled: false, path: r.filePath };
     });
     const ok = await ensureServer();
     if (!ok) dialog.showErrorBox('服务没起来', '7788 没有响应，检查 server.mjs 是否报错。');

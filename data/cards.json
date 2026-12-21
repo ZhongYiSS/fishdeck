@@ -1,0 +1,639 @@
+{
+  "version": 1,
+  "pages": [
+    {
+      "id": "main",
+      "title": "开始"
+    },
+    {
+      "id": "demo",
+      "title": "功能演示"
+    },
+    {
+      "id": "tools",
+      "title": "工具"
+    }
+  ],
+  "cards": [
+    {
+      "id": "demo_welcome",
+      "page": "main",
+      "title": "欢迎使用 FishDeck",
+      "desc": "卡片式本机启动台",
+      "gw": 10,
+      "gh": 4,
+      "gx": 0,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "welcome_text",
+          "type": "view",
+          "view": "text",
+          "label": "说明",
+          "text": "FishDeck 把本机的脚本、开关、任务和网页收进一页卡片。\n• 右键空白处：添加卡片 / 网格参考线\n• 右上角「编辑」：拖动控件、改尺寸、改配置\n• 「功能演示」页：任务、共享参数、网页视图、标签页\n• 数据都在本机 data/ 下，不上传。",
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 5
+        }
+      ]
+    },
+    {
+      "id": "demo_status",
+      "page": "main",
+      "title": "服务状态",
+      "desc": "状态灯 · 端口探测",
+      "gw": 5,
+      "gh": 4,
+      "gx": 10,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_status_port",
+          "type": "status",
+          "label": "FishDeck 端口 7788",
+          "probe": {
+            "kind": "port",
+            "port": 7788
+          },
+          "interval": 5,
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 1
+        }
+      ]
+    },
+    {
+      "id": "demo_open",
+      "page": "main",
+      "title": "打开页面",
+      "desc": "快捷按钮",
+      "gw": 5,
+      "gh": 4,
+      "gx": 15,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_open_buttons",
+          "type": "buttons",
+          "items": [
+            {
+              "label": "打开本机面板",
+              "run": {
+                "kind": "open",
+                "target": "http://127.0.0.1:7788"
+              }
+            },
+            {
+              "label": "记事本",
+              "run": {
+                "kind": "open",
+                "target": "notepad.exe"
+              }
+            },
+            {
+              "label": "计算器",
+              "run": {
+                "kind": "open",
+                "target": "calc.exe"
+              }
+            }
+          ],
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 5
+        }
+      ]
+    },
+    {
+      "id": "demo_script",
+      "page": "main",
+      "title": "脚本示例",
+      "desc": "按钮 · PowerShell",
+      "gw": 10,
+      "gh": 4,
+      "gx": 0,
+      "gy": 4,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_script_buttons",
+          "type": "buttons",
+          "items": [
+            {
+              "label": "打个招呼",
+              "run": {
+                "kind": "ps",
+                "script": "scripts/example-status.ps1",
+                "args": [
+                  "-Action",
+                  "hello"
+                ]
+              }
+            },
+            {
+              "label": "磁盘占用",
+              "run": {
+                "kind": "ps",
+                "script": "scripts/example-status.ps1",
+                "args": [
+                  "-Action",
+                  "disk"
+                ]
+              }
+            }
+          ],
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 3
+        }
+      ]
+    },
+    {
+      "id": "demo_log",
+      "page": "main",
+      "title": "最近动作",
+      "desc": "执行日志",
+      "gw": 10,
+      "gh": 4,
+      "gx": 10,
+      "gy": 4,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_recent_log",
+          "type": "log",
+          "lines": 8,
+          "interval": 8,
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 6
+        }
+      ]
+    },
+    {
+      "id": "demo_task",
+      "page": "demo",
+      "title": "多步任务与产物",
+      "desc": "写出文件 → 手动暂停 → 继续",
+      "gw": 12,
+      "gh": 6,
+      "gx": 0,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_task_btn",
+          "type": "button",
+          "label": "开始任务",
+          "primary": true,
+          "run": {
+            "kind": "task",
+            "steps": [
+              {
+                "id": "write",
+                "label": "写一个产物文件",
+                "kind": "exe",
+                "cmd": "node",
+                "args": [
+                  "-e",
+                  "const fs=require('fs'),path=require('path');const dir=path.join(process.cwd(),'data','demo');fs.mkdirSync(dir,{recursive:true});const p=path.join(dir,'demo-output.txt');const text='你好，这是 FishDeck 多步任务生成的产物。\\n时间：'+new Date().toISOString()+'\\n';fs.writeFileSync(p,text,'utf8');console.log(JSON.stringify({data:{savedTo:p},artifacts:[{type:'text',name:'demo-output.txt',path:p}]}));"
+                ],
+                "timeout": 15000
+              },
+              {
+                "id": "confirm",
+                "label": "手动确认并读取上一步产物",
+                "kind": "exe",
+                "cmd": "node",
+                "manual": true,
+                "args": [
+                  "-e",
+                  "const fs=require('fs');const p=process.argv[1];const t=fs.readFileSync(p,'utf8');console.log(JSON.stringify({data:{received:p,firstLine:t.split(/\\r?\\n/)[0]}}));",
+                  "{{steps.write.artifacts[0].path}}"
+                ],
+                "timeout": 15000
+              }
+            ]
+          },
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 1
+        },
+        {
+          "id": "w_task_tip",
+          "type": "view",
+          "view": "text",
+          "label": "说明",
+          "text": "点「开始任务」→ 第 1 步在 data/demo/demo-output.txt 写出文件并收集为产物 → 第 2 步手动暂停。弹窗里可预览/保存产物、继续、跳过、临时加一步、查看运行历史。",
+          "gx": 0,
+          "gy": 2,
+          "gw": 12,
+          "gh": 4
+        }
+      ]
+    },
+    {
+      "id": "demo_inputs",
+      "page": "demo",
+      "title": "卡片共享参数",
+      "desc": "inputs · 一处填写处处用",
+      "gw": 8,
+      "gh": 6,
+      "gx": 12,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "inputs": [
+        {
+          "name": "who",
+          "label": "称呼",
+          "type": "text",
+          "default": "world"
+        },
+        {
+          "name": "times",
+          "label": "次数 (1–5)",
+          "type": "number",
+          "default": 2
+        },
+        {
+          "name": "loud",
+          "label": "加感叹号",
+          "type": "checkbox",
+          "default": true
+        }
+      ],
+      "widgets": [
+        {
+          "id": "w_inputs_form",
+          "type": "form",
+          "submitLabel": "回显参数",
+          "useCardInputs": true,
+          "fields": [],
+          "run": {
+            "kind": "exe",
+            "cmd": "node",
+            "args": [
+              "-e",
+              "const who=process.argv[1]||'world';const times=Math.max(1,Math.min(5,Number(process.argv[2])||1));const loud=process.argv[3]==='true';let line='Hello '+who+(loud?'!':'');console.log(JSON.stringify({ok:true,data:{who,times,loud,message:Array.from({length:times},(_,i)=>line+' ('+(i+1)+'/'+times+')').join('\\n')}}));",
+              "{{who}}",
+              "{{times}}",
+              "{{loud}}"
+            ],
+            "timeout": 15000
+          },
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 1
+        },
+        {
+          "id": "w_inputs_tip",
+          "type": "view",
+          "view": "text",
+          "label": "说明",
+          "text": "卡片上方的参数是整张卡共享的；改完点「回显参数」，结果会显示在弹窗或卡片底部。",
+          "gx": 0,
+          "gy": 2,
+          "gw": 12,
+          "gh": 3
+        }
+      ]
+    },
+    {
+      "id": "demo_web",
+      "page": "demo",
+      "title": "网页视图与取景",
+      "desc": "view:web · 标签页 · 放大取景",
+      "gw": 10,
+      "gh": 8,
+      "gx": 0,
+      "gy": 6,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_demo_web",
+          "type": "view",
+          "view": "web",
+          "label": "Example.com（右上可换标签/放大取景）",
+          "url": "https://example.com/",
+          "viewportW": 1280,
+          "viewportH": 800,
+          "cropW": 0,
+          "cropH": 0,
+          "fit": "contain",
+          "radius": 8,
+          "tabs": [
+            {
+              "url": "https://example.com/"
+            },
+            {
+              "url": "https://www.wikipedia.org/"
+            }
+          ],
+          "tabsBase": "https://example.com/",
+          "activeTab": 0,
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 15
+        }
+      ]
+    },
+    {
+      "id": "demo_views",
+      "page": "demo",
+      "title": "文本与图片视图",
+      "desc": "view:text · view:image",
+      "gw": 10,
+      "gh": 8,
+      "gx": 10,
+      "gy": 6,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_view_text",
+          "type": "view",
+          "view": "text",
+          "label": "文本视图",
+          "text": "view:text 可以显示任意提示、说明或通知文字。",
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 2
+        },
+        {
+          "id": "w_view_image",
+          "type": "view",
+          "view": "image",
+          "label": "图片视图",
+          "sources": [
+            "data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22400%22%20height%3D%22160%22%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20rx%3D%2218%22%20fill%3D%22%23122033%22%2F%3E%3Ccircle%20cx%3D%2270%22%20cy%3D%2280%22%20r%3D%2234%22%20fill%3D%22%234aa3ff%22%2F%3E%3Ctext%20x%3D%22120%22%20y%3D%2290%22%20fill%3D%22%23eaf2ff%22%20font-family%3D%22sans-serif%22%20font-size%3D%2224%22%3EFishDeck%20view%3Aimage%3C%2Ftext%3E%3C%2Fsvg%3E"
+          ],
+          "fit": "contain",
+          "radius": 8,
+          "click": "lightbox",
+          "gx": 0,
+          "gy": 3,
+          "gw": 12,
+          "gh": 8
+        }
+      ]
+    },
+    {
+      "id": "demo_probes",
+      "page": "tools",
+      "title": "状态探测演示",
+      "desc": "端口 / 文件 / 脚本 / Windows 服务",
+      "gw": 8,
+      "gh": 6,
+      "gx": 0,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_probe_port",
+          "type": "status",
+          "label": "端口 7788",
+          "probe": {
+            "kind": "port",
+            "port": 7788
+          },
+          "interval": 5,
+          "gx": 0,
+          "gy": 1,
+          "gw": 6,
+          "gh": 1
+        },
+        {
+          "id": "w_probe_file",
+          "type": "status",
+          "label": "文件 server.mjs",
+          "probe": {
+            "kind": "file",
+            "path": "server.mjs"
+          },
+          "interval": 5,
+          "gx": 6,
+          "gy": 1,
+          "gw": 6,
+          "gh": 1
+        },
+        {
+          "id": "w_probe_script",
+          "type": "status",
+          "label": "示例脚本",
+          "probe": {
+            "kind": "script",
+            "scriptKind": "ps",
+            "script": "scripts/example-status.ps1",
+            "args": [
+              "-Action",
+              "status"
+            ],
+            "expect": "alive",
+            "timeout": 3000
+          },
+          "interval": 10,
+          "gx": 0,
+          "gy": 2,
+          "gw": 6,
+          "gh": 1
+        },
+        {
+          "id": "w_probe_service",
+          "type": "status",
+          "label": "服务 W32Time",
+          "probe": {
+            "kind": "service",
+            "name": "W32Time"
+          },
+          "interval": 10,
+          "gx": 6,
+          "gy": 2,
+          "gw": 6,
+          "gh": 1
+        },
+        {
+          "id": "w_probe_tip",
+          "type": "view",
+          "view": "text",
+          "label": "探测说明",
+          "text": "演示四种探测：端口是否可连、文件是否存在、脚本退出码与输出匹配、Windows 服务是否运行。可在编辑面板里换成自己的目标。",
+          "gx": 0,
+          "gy": 3,
+          "gw": 12,
+          "gh": 3
+        }
+      ]
+    },
+    {
+      "id": "demo_tools",
+      "page": "tools",
+      "title": "命令工具",
+      "desc": "CMD / PowerShell",
+      "gw": 6,
+      "gh": 5,
+      "gx": 8,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_tools_buttons",
+          "type": "buttons",
+          "items": [
+            {
+              "label": "系统版本",
+              "run": {
+                "kind": "cmd",
+                "line": "ver"
+              }
+            },
+            {
+              "label": "磁盘占用",
+              "run": {
+                "kind": "ps",
+                "script": "scripts/example-status.ps1",
+                "args": [
+                  "-Action",
+                  "disk"
+                ]
+              }
+            },
+            {
+              "label": "跑带参数的示例",
+              "run": {
+                "kind": "ps",
+                "script": "scripts/example-status.ps1",
+                "args": [
+                  "-Action",
+                  "greet",
+                  "-Name",
+                  "FishDeck",
+                  "-Times",
+                  "2"
+                ]
+              }
+            }
+          ],
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 4
+        }
+      ]
+    },
+    {
+      "id": "demo_shortcuts",
+      "page": "tools",
+      "title": "快捷打开",
+      "desc": "open 动作",
+      "gw": 6,
+      "gh": 5,
+      "gx": 14,
+      "gy": 0,
+      "titleLayout": {
+        "gx": 0,
+        "gy": 0,
+        "gw": 12,
+        "gh": 1
+      },
+      "widgets": [
+        {
+          "id": "w_shortcuts",
+          "type": "buttons",
+          "items": [
+            {
+              "label": "记事本",
+              "run": {
+                "kind": "open",
+                "target": "notepad.exe"
+              }
+            },
+            {
+              "label": "计算器",
+              "run": {
+                "kind": "open",
+                "target": "calc.exe"
+              }
+            },
+            {
+              "label": "打开本机面板",
+              "run": {
+                "kind": "open",
+                "target": "http://127.0.0.1:7788"
+              }
+            }
+          ],
+          "gx": 0,
+          "gy": 1,
+          "gw": 12,
+          "gh": 4
+        }
+      ]
+    }
+  ]
+}

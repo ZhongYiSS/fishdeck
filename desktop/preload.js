@@ -16,6 +16,17 @@ contextBridge.exposeInMainWorld('fishdeck', {
   async toggleFullscreen() {
     try { return await ipcRenderer.invoke('fishdeck:win-fullscreen'); } catch { return false; }
   },
+  // 用独立顶级窗口打开网页：和主窗口共用 session，第三方站点登录态能保留
+  async openWebWindow(url) {
+    try { return await ipcRenderer.invoke('fishdeck:open-web-window', String(url || '')); } catch { return false; }
+  },
+  // 网页卡片里 target=_blank / window.open 的地址：主进程转给渲染层，在卡片内开标签
+  onWebPopup(cb) {
+    if (typeof cb !== 'function') return () => {};
+    const handler = (_e, payload) => { try { cb(payload || {}); } catch { /* ignore */ } };
+    ipcRenderer.on('fishdeck:web-popup', handler);
+    return () => { try { ipcRenderer.removeListener('fishdeck:web-popup', handler); } catch { /* ignore */ } };
+  },
   // 跑完提醒：桌面壳弹系统通知；浏览器模式下这个函数不存在
   async notify(title, body) {
     try { return await ipcRenderer.invoke('fishdeck:notify', { title, body }); } catch { return false; }
@@ -34,6 +45,15 @@ contextBridge.exposeInMainWorld('fishdeck', {
       return Array.isArray(picked) ? picked : [];
     } catch {
       return [];
+    }
+  },
+  // 让界面弹「另存为」窗口；返回 { canceled, path }，取消时 path 为空
+  async saveFile(opts = {}) {
+    try {
+      const r = await ipcRenderer.invoke('fishdeck:save', opts || {});
+      return r && typeof r === 'object' ? r : { canceled: true, path: '' };
+    } catch {
+      return { canceled: true, path: '' };
     }
   },
 });

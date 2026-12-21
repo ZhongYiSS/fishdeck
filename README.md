@@ -2,9 +2,9 @@
 
 把本机上那些「要开一个窗口、敲一条命令、等它起没起来」的小事，收进一页卡片里。
 
-一张卡＝一个脚本或命令：带状态灯、开关、滑杆、表单、日志，点一下就执行；20 列网格自由排版，可以拖、可以调大小、可以多页。整个东西只有一个 `server.mjs` + 几个静态文件，**核心零依赖**，只用 Node 自带的 http 模块。
+一张卡＝一个脚本、任务或视图：状态灯、开关、滑杆、表单、日志、多步任务、产物、网页取景都在里面；20 列网格自由排版，可以拖、可以调大小、可以多页。整个东西只有一个 `server.mjs` + 几个静态文件，**核心零依赖**，只用 Node 自带的 http 模块。
 
-A local, card-based launcher for Windows. One card per script: status lights, toggles, sliders, forms and logs. No build step, no runtime dependencies.
+A local, card-based launcher for Windows. Cards for scripts, multi-step tasks, artifacts, status probes, web views and more. No build step, no runtime dependencies.
 
 ![screenshot](docs/screenshot.png)
 
@@ -21,7 +21,7 @@ FishDeck 的做法：**卡片就是配置文件**。执行什么、探测哪个�
 1. 装 [Node.js](https://nodejs.org/) **20 或更新**（开发时用 24）；
 2. 下载仓库，双击 `启动.bat`（等价于 `node server.mjs`）；
 3. 浏览器打开 <http://127.0.0.1:7788>；
-4. 第一次是空板：把 `examples/cards.example.json` 复制成 `data/cards.json`，或者直接在页面上右键「添加卡片」。
+4. 仓库自带 `data/cards.json`（12 张默认卡片，3 页），开箱即可看示例；也可以把它删掉/覆盖成 `examples/cards.example.json`，或直接在页面上右键「添加卡片」。
 
 > 只绑 `127.0.0.1`，不对外。想改端口：`set FISH_DECK_PORT=8899` 再启动。
 
@@ -41,19 +41,24 @@ npm start
 
 | 控件 | 干什么 | 关键字段 |
 |---|---|---|
-| `status` | 状态灯，定时探端口 / HTTP / 进程 / 文件 | `probe: {kind:'port'\|'http'\|'proc'\|'file', ...}`、`interval` |
+| `status` | 状态灯，定时探端口 / HTTP / 进程 / 文件 / Windows 服务 / 脚本 | `probe: {kind:'port'\|'http'\|'proc'\|'file'\|'service'\|'script', ...}`、`interval`（2–60 秒） |
+| `ports` | 一组端口状态灯 | `ports` 数组、`interval` |
 | `toggle` | 开关，开跑一份动作、关跑另一份 | `on`、`off`、`onLabel`、`offLabel`、`confirm` |
 | `button` | 一个按钮 | `label`、`run` |
 | `buttons` | 一排按钮 | `items: [{label, run}]` |
 | `radio` | 单选（改了值就提交） | `options: [{label, value}]`、`run` |
 | `slider` | 滑杆，松手提交 | `min` `max` `step` `value`、`run`（用 `{{value}}`） |
-| `form` | 多字段表单 | `fields: [{name,label,default}]`、`run` |
+| `form` | 多字段表单；`useCardInputs:true` 时使用卡片级共享 `inputs` | `fields: [{name,label,default}]`、`run` |
 | `text` | 单行输入 | `placeholder`、`run`（用 `{{text}}`） |
 | `log` | 这张卡最近的执行记录 | `lines`、`interval` |
 | `shortcuts` | 一组「打开某某」 | `items: [{label,target}]` |
+| `image` / `video` | 图片 / 视频 | `sources`、`random`；视频 `source` |
+| `weather` | 天气 | `city` |
+| `web` | 独立网页控件（兼容旧写法，新卡片建议用 `view`） | `url`、`viewportW/H`、`cropX/Y/W/H`、`fit` |
+| `view` | 通用视图：`web` / `image` / `video` / `text` | `view`、`url`/`sources`/`source`/`text`，支持标签页与取景 |
 | `divider` | 分隔标题 | `label` |
 
-动作（`run`）支持五种：
+动作（`run`）支持：
 
 ```jsonc
 { "kind": "ps",  "script": "scripts/x.ps1", "args": ["-Action", "start"], "timeout": 60000 }
@@ -66,6 +71,10 @@ npm start
 
 `{{字段名}}` 会替换成表单/滑杆/输入框的值。脚本输出会原样回显，卡片脚注显示最后一行。
 
+**多步任务**：`run: { kind: 'task', steps: [...] }`。每一步可以是 `ps` / `py` / `exe` / `cmd` / `open` / `http` / `poll`；`manual: true` 会停在该步等你在任务弹窗里确认、改参或跳过。步骤 stdout 返回的 JSON 可带 `data` 和 `artifacts`（文件路径、url、data URL 或 `content`），任务弹窗会收集产物并支持预览、保存、保存到目录、接着填下一步。步骤 id 重复会报错，用 `{{steps.<id>.stdout}}`、`{{steps.<id>.artifacts[0].path}}` 等引用前一步结果。
+
+**卡片共享参数**：卡片上写 `inputs: [{name,label,type,default}]`，控件表单 `useCardInputs: true` 就能共用；支持 text/textarea/number/select/checkbox/radio/file/folder，模板里用 `{{name}}`。
+
 ### 几个省事的小功能
 
 - **搜索**：右上角输入框（或 `Ctrl+F`）跨页搜卡片标题和按钮文字；别的页有命中会单独列出，回车直接跳到那张卡。
@@ -77,6 +86,10 @@ npm start
 - **并发执行**：不同卡片、同一张卡的不同按钮各自独立，最多 4 个动作同时跑；同一个按钮在跑完前只算一次，不会越点越多。
 - **跑完提醒**：动作超过 5 秒或失败时弹桌面通知（桌面版），卡片编辑器里可以单独关。
 - **刷新还原**：网页刷新后，仍在跑的动作会恢复显示，跑完的结果也能在结果窗里翻。
+- **结果模式**：卡片和按钮可设 `resultMode: "inline" | "popup" | "none"`（不显示）。`none` 仍能在执行历史里查到。
+- **网页视图**：`view:web` 支持标签页、整页缩放和「放大取景」——在灯箱里框选区域并保存 `cropX/Y/W/H`、`fit`。Logo/外链按钮可弹到卡片内标签页或独立 Electron 窗口（同一份登录状态）；放大灯箱里有刷新按钮。
+- **任务与产物**：多步任务自动持久化到 `data/runs/`，重启后可恢复；支持暂停接管、跳过、重试、临时加一步、运行历史、导出。产物可从弹窗保存/打开目录。
+- **配置自动备份**：每次保存 `cards.json` 前自动备份到 `data/backups/`。
 
 ### 布局
 
@@ -89,14 +102,14 @@ npm start
 
 ```
 data/
-  cards.json      # 你的页面与卡片（唯一的配置源）
+  cards.json      # 你的页面与卡片（唯一的配置源；仓库自带默认模板，改动后是你自己的）
   cards/          # 每张卡自己的小文件夹（卡片文件…）
   backups/        # 每次保存前的自动备份：每天留最新一份 + 最近 12 份
   logs/           # 执行日志
   bg/ icons/      # 背景图、快捷方式图标缓存
 ```
 
-`data/` 已在 `.gitignore` 里——它是你的隐私，别提交。
+`.gitignore` 忽略 `data/*`，只保留仓库自带的 `data/cards.json` 默认模板；运行产生的 `cards/`、`backups/`、`runs/`、`logs/`、`bg/` 等是你的隐私，不会提交。
 
 ## HTTP API
 
@@ -107,12 +120,18 @@ data/
 | GET | `/api/config` | 读整份卡片配置 |
 | PUT | `/api/config` | 覆盖保存（写前自动备份到 `data/backups/`：每天留最新一份 + 最近 12 份） |
 | POST | `/api/run` | 跑一个动作，写法见下 |
-| GET | `/api/probe?kind=port&port=8188` | 探单个端口 |
-| GET | `/api/probe?kind=port&ports=8188,9880,13001` | 一次探多个，回 `{results:{<端口>:{up,value,pid,ms}}}` |
+| GET | `/api/probe?kind=port&port=8080` | 探单个端口 |
+| GET | `/api/probe?kind=port&ports=8080,3000,5000` | 一次探多个，回 `{results:{<端口>:{up,value,pid,ms}}}` |
 | GET | `/api/cardlogs?card=<卡片 id>&n=20` | 某张卡的执行历史（`card` 与 `cardId` 都认） |
 | POST | `/api/reveal` | `{"path":"…"}` 在资源管理器里打开，文件会选中它 |
 | GET | `/api/schedule` | 定了时的卡片：下次什么时候跑、上次成没成 |
 | GET | `/api/version` | 服务版本；桌面壳用它判断要不要重启服务 |
+| GET/PUT | `/api/templates` | 任务模板列表 / 保存 |
+| GET/POST | `/api/runs`、`/api/runs/<id>` | 任务运行列表 / 单个任务状态（含步骤与产物） |
+| POST | `/api/runs/<id>/{continue,skip,cancel,retry}` | 任务暂停后继续、跳过当前步、取消、重试失败步 |
+| GET/POST | `/api/export`、`/api/import` | 导出 / 导入整份卡片配置 |
+| GET | `/api/backups`、`POST /api/restore` | 配置备份列表 / 恢复备份 |
+| GET | `/api/summary` | 卡片与运行状态摘要（给监控/仪表盘用） |
 
 ### POST /api/run
 
@@ -123,10 +142,10 @@ data/
 {"run": {"kind": "ps", "script": "scripts/hello.ps1", "args": ["-Name", "你"]}, "values": {}}
 
 // 2) 只给卡片 id：这张卡里只有一个动作时，直接跑
-{"cardId": "draw"}
+{"cardId": "demo_script"}
 
 // 3) 卡片 id + 按钮文字（重名时用 index）
-{"cardId": "qq", "label": "重启 SnowLuma"}
+{"cardId": "demo_script", "label": "打个招呼"}
 ```
 
 - `dryRun: true`（或 `dry: true`）：**只解析不执行**，回 `{"ok":true,"dry":true,"command":"…"}`，先看清会跑什么；
@@ -163,6 +182,8 @@ test/             单元测试
 - 单用户、无鉴权，见上面的安全一节；
 - 快捷方式图标靠 `System.Drawing` 提，Linux/macOS 上没有等价实现；
 - 桌面通知和开机自启只在桌面版（Electron 壳）里有，纯网页模式没有。
+- 浏览器里跨站 iframe 可能限制第三方登录态；需要登录的站点用「独立窗口」或系统浏览器打开。
+- 网页视图默认加载 https 页面，不提供账号密码等凭据存储；数据只存本机。
 
 ## 桌面版（Windows 便携包）
 
@@ -179,7 +200,7 @@ app\scripts\              示例动作脚本
 app\data\                 卡片 / 日志 / 备份 / 壁纸
 ```
 
-壳按 **exe 所在目录**找 `app\`，所以解压到哪都能跑；想指到别处可以设环境变量 `FISHDECK_DIR`。
+壳默认按 **exe 所在目录下的 `app\`** 找服务（开发时是仓库根目录），所以解压到哪都能跑；想指到别处可以设环境变量 `FISHDECK_DIR`。
 
 托盘右键可以勾「开机自启（静默到托盘）」，下次登录直接进托盘；窗口大小、整窗缩放都在右键菜单里。
 
